@@ -20,6 +20,7 @@ from uni_rl.algos.rsl_rl import (
     resolve_rsl_rl_device,
     rsl_rl_single_process_topology,
 )
+from uni_rl.algos.rsl_rl_resume import resume_rsl_rl_to_iteration
 from uni_rl.algos.rsl_rl_runtime import resolve_rsl_rl_ppo_runtime
 from uni_rl.ipc.dp_launcher import (
     UNILAB_DP_LOG_DIR,
@@ -460,6 +461,13 @@ def play_rsl_rl(cfg: DictConfig, device: str) -> str | None:
 
 @hydra.main(version_base="1.3", config_path="../conf/ppo", config_name="config")
 def main(cfg: DictConfig) -> None:
+    if not cfg.training.play_only:
+        if cfg.algo.resume:
+            if not cfg.algo.resume_path or str(cfg.algo.load_run) != "-1":
+                raise ValueError("PPO resume requires explicit resume_path and load_run='-1'")
+            cfg.algo.resume_path = str(Path(str(cfg.algo.resume_path)).resolve(strict=True))
+        elif cfg.algo.resume_path:
+            raise ValueError("resume_path requires algo.resume=true")
     devices = resolve_dp_topology(cfg.training.devices)
     rank = current_torch_distributed_rank()
     local_rank = current_torch_distributed_local_rank()
@@ -667,7 +675,20 @@ def main(cfg: DictConfig) -> None:
                     )
                     patch_rsl_rl_action_std_logging(runner)
 
-                    if cfg.algo.load_run != "-1":
+                    learning_iterations = max_iterations
+                    if cfg.algo.resume:
+                        learning_iterations = resume_rsl_rl_to_iteration(
+                            runner,
+                            str(cfg.algo.resume_path),
+                            int(max_iterations),
+                            map_location=device,
+                        )
+                        print(
+                            f"Resumed {cfg.algo.resume_path}: next iteration "
+                            f"{runner.current_learning_iteration}, "
+                            f"{learning_iterations} updates to total {max_iterations}"
+                        )
+                    elif cfg.algo.load_run != "-1":
                         resume_path, _ = parse_checkpoint_path(cfg, root_dir=Path.cwd())
                         if resume_path:
                             print(f"Resuming from {resume_path}")
@@ -678,8 +699,8 @@ def main(cfg: DictConfig) -> None:
                     train_start_wall = time.time()
                     try:
                         runner.learn(
-                            num_learning_iterations=max_iterations,
-                            init_at_random_ep_len=True,
+                            num_learning_iterations=learning_iterations,
+                            init_at_random_ep_len=not cfg.algo.resume,
                         )
                     except RunComplete as completion:
                         if world_size != 1:

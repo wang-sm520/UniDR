@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +68,9 @@ def _model(state: dict, hidden: list[int], samples: int, actor: bool) -> list[to
     return [state[name] for name in names]
 
 
-def _run_metadata(run_dir: Path, iterations: int, num_envs: int) -> tuple[dict, str, Path]:
+def _run_metadata(
+    run_dir: Path, iterations: int, num_envs: int, parent_iterations: int = 0
+) -> tuple[dict, str, Path]:
     _require(type(iterations) is int and iterations > 0, "positive iterations required")
     _require(type(num_envs) is int and num_envs > 0, "positive num_envs required")
     samples = num_envs * 24 * iterations
@@ -78,7 +81,7 @@ def _run_metadata(run_dir: Path, iterations: int, num_envs: int) -> tuple[dict, 
     for key, value in {
         "completed_iterations": iterations - 1,
         "total_env_steps": samples,
-        "run_env_steps": samples,
+        "run_env_steps": (iterations - parent_iterations) * num_envs * 24,
         "world_size": 1,
         "num_envs_per_rank": num_envs,
         "global_num_envs": num_envs,
@@ -94,10 +97,13 @@ def _run_metadata(run_dir: Path, iterations: int, num_envs: int) -> tuple[dict, 
         _integer(algo[key], value, f"config {key}")
     for key, value in {"num_learning_epochs": 5, "num_mini_batches": 4}.items():
         _integer(algo["algorithm"][key], value, f"config {key}")
-    _require(
-        algo["resume"] is False and algo["load_run"] == "-1" and algo["resume_path"] is None,
-        "fresh training requires resume=false, string load_run='-1', resume_path=null",
-    )
+    if parent_iterations:
+        _require(algo["resume"] is True, "continuation requires resume=true")
+    else:
+        _require(
+            algo["resume"] is False and algo["load_run"] == "-1" and algo["resume_path"] is None,
+            "fresh training requires resume=false, string load_run='-1', resume_path=null",
+        )
     _require(
         algo["empirical_normalization"] is True and algo["algorithm"]["schedule"] == "adaptive",
         "normalized native adaptive PPO required",
@@ -202,13 +208,102 @@ def audit_single_run(
         raise ValueError(f"invalid single-source audit schema: {exc}") from exc
 
 
+def _audit_resume(run_dir: Path, iterations: int, num_envs: int) -> dict:
+    run = json.loads((run_dir / "run_config.json").read_text())
+    cfg = run["config"]
+    _require(cfg["algo"]["resume"] is True, "continuation requires resume=true")
+    parent_path = Path(cfg["algo"]["resume_path"]).resolve(strict=True)
+    _require(parent_path.parent != run_dir, "continuation requires a separate output directory")
+    parent_run = json.loads((parent_path.parent / "run_config.json").read_text())
+    parent_cfg = parent_run["config"]
+    parent_iterations = parent_cfg["algo"]["max_iterations"]
+    _require(
+        type(iterations) is int
+        and type(parent_iterations) is int
+        and 0 < parent_iterations < iterations,
+        "continuation target must exceed the completed parent budget",
+    )
+    parent = audit_single_run(
+        parent_path.parent, expected_iterations=parent_iterations, num_envs=num_envs
+    )
+    _require(str(parent_path) == parent["final_checkpoint"], "resume must use the final parent")
+    configs = [deepcopy(parent_cfg), deepcopy(cfg)]
+    for config in configs:
+        for key in ("resume", "resume_path", "load_run", "checkpoint", "max_iterations"):
+            config["algo"].pop(key, None)
+        config["training"].pop("log_dir", None)
+    _require(configs[0] == configs[1], "continuation changed the training configuration")
+    _require(
+        parent_run.get("contract_snapshot") == run.get("contract_snapshot"),
+        "continuation changed the policy contract",
+    )
+    algo, source, final_path = _run_metadata(run_dir, iterations, num_envs, parent_iterations)
+    final_hash = _sha256(final_path)
+    before = torch.load(parent_path, map_location="cpu", weights_only=False)
+    saved = torch.load(final_path, map_location="cpu", weights_only=False)
+    _checkpoint_state(before, parent_cfg["algo"], parent_iterations, num_envs)
+    lr = _checkpoint_state(saved, algo, iterations, num_envs)
+    for name in ("actor", "critic"):
+        old, new = before[f"{name}_state_dict"], saved[f"{name}_state_dict"]
+        _require(
+            set(old) == set(new) and all(old[key].shape == new[key].shape for key in old),
+            "continuation changed model dimensions",
+        )
+        _require(
+            any(not torch.equal(old[key], new[key]) for key in old if key.startswith("mlp.")),
+            f"{name} parameters did not change after continuation",
+        )
+    _require(
+        _sha256(parent_path) == parent["final_checkpoint_sha256"]
+        and _sha256(final_path) == final_hash,
+        "checkpoint changed during audit",
+    )
+    samples = iterations * num_envs * 24
+    return {
+        "audit_passed": True,
+        "scope": "native_single_source_continuation_budget",
+        "run_dir": str(run_dir),
+        "source": source,
+        "iterations": iterations,
+        "parent_iterations": parent_iterations,
+        "num_envs": num_envs,
+        "parent_checkpoint": str(parent_path),
+        "parent_checkpoint_sha256": parent["final_checkpoint_sha256"],
+        "final_checkpoint": str(final_path),
+        "final_checkpoint_sha256": final_hash,
+        "transitions_per_iteration": num_envs * 24,
+        "total_transitions": samples,
+        "run_env_steps": (iterations - parent_iterations) * num_envs * 24,
+        "optimizer_steps": iterations * 20,
+        "run_optimizer_steps": (iterations - parent_iterations) * 20,
+        "normalizer_counts": {"actor": samples, "critic": samples},
+        "learning_rate": lr,
+        "evidence_limit": "Saved parent/final state and budgets; does not prove the initial load, "
+        "RNG or simulator-state restoration, or task/holdout success.",
+    }
+
+
+def audit_single_resume(
+    run_dir: Path, *, expected_iterations: int = 6000, num_envs: int = 4096
+) -> dict:
+    """Audit one continuation from a completed fresh single-source run."""
+    try:
+        return _audit_resume(Path(run_dir).resolve(), expected_iterations, num_envs)
+    except (KeyError, TypeError, AttributeError, IndexError) as exc:
+        raise ValueError(f"invalid single-source continuation schema: {exc}") from exc
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--expected-iterations", type=int, default=20000)
     parser.add_argument("--num-envs", type=int, default=1024)
+    parser.add_argument(
+        "--resume", action="store_true", help="audit one continuation from a fresh run"
+    )
     args = parser.parse_args()
-    print(json.dumps(audit_single_run(**vars(args)), indent=2, allow_nan=False))
+    audit = audit_single_resume if vars(args).pop("resume") else audit_single_run
+    print(json.dumps(audit(**vars(args)), indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

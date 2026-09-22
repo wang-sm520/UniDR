@@ -160,6 +160,28 @@ joint 4×1024 runs have the same global batch and, at 5000 updates, each consume
 those samples among the four sources. Single-source training does not enable
 multi-source probes or allocation.
 
+To continue a completed native single-source run from 5000 to **6000 total
+updates**, use its final checkpoint and a new output directory:
+
+```bash
+uv run --no-sync train --algo ppo --task g1_flip_tracking \
+  --sim genesis --profile comparison \
+  algo.num_envs=4096 algo.max_iterations=6000 \
+  algo.resume=true algo.resume_path=/absolute/parent/genesis/model_4999.pt \
+  training.device=cuda:0 training.log_dir=/absolute/new/genesis-resume
+uv run --no-sync python -m uni_rl.logging.single_run_audit \
+  /absolute/new/genesis-resume --expected-iterations 6000 --num-envs 4096 --resume
+```
+
+Keep the parent's backend, task and PPO configuration. This explicit resume
+requires `algo.load_run='-1'` (the comparison default), restores actor, critic,
+normalizers, Adam, adaptive KL learning rate and logger counters, and adds 1000
+updates numbered 5000–5999. Final output is `model_5999.pt`: 589,824,000 cumulative
+transitions and 120,000 optimizer steps. Historical native checkpoints contain
+no RNG or physics state; environments start new seeded episodes. The continuation
+audit supports one extension of a completed fresh run and requires its original
+checkpoint and run metadata. It does not measure task success.
+
 ## Adaptive source allocation
 
 The interface is included and tested; real adaptive PPO training at
