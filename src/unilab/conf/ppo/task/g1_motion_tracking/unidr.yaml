@@ -1,0 +1,22 @@
+# @package _global_
+# Fixed-source dance experiment; task behavior comes from the canonical owner.
+defaults:
+  - /task/g1_motion_tracking/mujoco
+  - _self_
+
+algo:
+  num_envs: 1024
+  max_iterations: 10000
+  num_steps_per_env: 24
+  save_interval: 500
+  empirical_normalization: true
+  obs_groups:
+    critic: [critic]
+
+training:
+  no_play: true
+  sim2sim_strict: true
+
+env:
+  motrix_disable_self_collision: true
+  genesis_enable_self_collision: false

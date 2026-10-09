@@ -26,6 +26,16 @@ from unilab.training.source_probe import probe_env_factory
 from unilab.utils.sim2sim import extract_contract_snapshot
 
 SOURCE_ORDER = ("isaacsim", "isaacgym", "genesis", "motrix")
+MOTION_PINS = {
+    "G1FlipTracking": (
+        "motions/g1/flip_360_001__A304.npz",
+        "bd6785de42e569deb0f680057c0ff62449d3d99058e3c0c1ce437c373e8b604d",
+    ),
+    "G1MotionTracking": (
+        "motions/g1/dance1_subject2_part.npz",
+        "b530b9f4301d2499d619cdb22efd37cd26aa2aacef4b866c16a45f510ff83355",
+    ),
+}
 
 
 def _package_root(name: str) -> Path:
@@ -57,8 +67,11 @@ def build_sources(cfg: DictConfig, root: Path) -> tuple[list[SourceSpec], list[d
     """Resolve each backend's Hydra owner, validating the shared policy contract."""
     if tuple(source.name for source in cfg.unidr.sources) != SOURCE_ORDER:
         raise ValueError("four training sources must have the declared fixed order")
-    if cfg.training.task_name != "G1FlipTracking" or not cfg.training.sim2sim_strict:
-        raise ValueError("G1FlipTracking and strict policy contracts are required")
+    task_name = str(cfg.training.task_name)
+    if task_name not in MOTION_PINS or not cfg.training.sim2sim_strict:
+        raise ValueError("a supported G1 tracking task and strict policy contracts are required")
+    if task_name != "G1FlipTracking" and cfg.unidr.get("adaptive") is not None:
+        raise ValueError("adaptive probes are only defined for G1FlipTracking")
     if int(cfg.algo.num_envs) < 1 or cfg.training.devices is not None:
         raise ValueError("positive per-source capacity and a single learner are required")
     if str(cfg.training.device) != str(cfg.unidr.learner_device):
@@ -71,6 +84,8 @@ def build_sources(cfg: DictConfig, root: Path) -> tuple[list[SourceSpec], list[d
     sources, snapshots = [], []
     for index, source in enumerate(cfg.unidr.sources):
         owner = compose("config", overrides=[f"task={source.task}"])
+        if str(owner.training.task_name) != task_name:
+            raise ValueError("source task identity differs from the common owner")
         if str(owner.training.sim_backend) != source.name:
             raise ValueError("source backend must be selected by its task owner")
         if extract_contract_snapshot(owner) != contract:
@@ -101,7 +116,7 @@ def build_sources(cfg: DictConfig, root: Path) -> tuple[list[SourceSpec], list[d
                 source.name,
                 probe_env_factory(source.name)
                 if cfg.unidr.get("adaptive") is not None
-                else registry_env_factory("G1FlipTracking", source.name),
+                else registry_env_factory(task_name, source.name),
                 int(cfg.algo.num_envs),
                 override,
             )
@@ -126,8 +141,12 @@ def build_manifest(cfg: DictConfig, root: Path, snapshots: list[dict]) -> dict[s
     motion_key = str(
         (asset_root / str(cfg.env.commands.motion.params.motion_file)).relative_to(root)
     )
-    if hashes.get(motion_key) != "bd6785de42e569deb0f680057c0ff62449d3d99058e3c0c1ce437c373e8b604d":
-        raise ValueError("the successful run's pinned flip motion is required")
+    motion_path, motion_hash = MOTION_PINS[str(cfg.training.task_name)]
+    if (
+        str(cfg.env.commands.motion.params.motion_file) != motion_path
+        or hashes.get(motion_key) != motion_hash
+    ):
+        raise ValueError("the task's pinned reference motion is required")
     if (
         hashes.get("src/unilab/assets/robots/g1/g1.xml")
         != "bb6089243f8fe1c97a6410ccde8754eaa58e5d8e476aca69d790ce501cb4a48e"

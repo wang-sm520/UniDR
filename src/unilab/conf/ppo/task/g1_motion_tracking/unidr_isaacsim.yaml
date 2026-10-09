@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+  - /task/g1_motion_tracking/unidr
+  - _self_
+
+training:
+  sim_backend: isaacsim
+
+env:
+  isaacsim_device_id: 0
+  isaacsim_worker_timeout_s: 180.0
+  scene:
+    entities:
+      robot:
+        geom_names: null
