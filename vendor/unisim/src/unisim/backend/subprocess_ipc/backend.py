@@ -40,7 +40,12 @@ from unisim.backend.base import (
     unsupported_debug_overlay_error,
 )
 from unisim.dr.types import (
+    INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA,
+    RESET_TERM_BODY_IPOS,
+    RESET_TERM_BODY_MASS,
+    RESET_TERM_GEOM_FRICTION,
     DomainRandomizationCapabilities,
+    IntervalTermOp,
     ResetRandomizationPayload,
 )
 from unisim.scene import SceneCfg
@@ -334,6 +339,11 @@ class MjcfSubprocessBackend(SimBackend):
         self._body_id_by_name: dict[str, int] = {}
         self._dof_id_by_name: dict[str, int] = {}
         self._base_body_id = 0
+        self._dr_metadata: dict[str, Any] = {}
+        self._dr_defaults: dict[str, np.ndarray] = {}
+        self._dr_handlers = {
+            INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA: self._apply_root_velocity_delta,
+        }
         self._closed = False
         # Native rendering state (worker-owned viewer/camera; see the play
         # contract section below).  ``_render_config`` pins the first
@@ -418,6 +428,7 @@ class MjcfSubprocessBackend(SimBackend):
                     # Send the cold-path body contract explicitly so a worker
                     # can remap native link indices before publishing state.
                     "mjcf_body_names": list(self._get_scene_metadata().body_names),
+                    "dr_geoms": list(self._get_scene_metadata().dr_geoms),
                     "keyframe_qpos": (
                         None
                         if self._initial_qpos is None
@@ -552,6 +563,11 @@ class MjcfSubprocessBackend(SimBackend):
             self._collision_filtering_applied = bool(meta.get("collision_filtering_applied", False))
         self._body_id_by_name = {name: index for index, name in enumerate(body_names)}
         self._dof_id_by_name = {name: index for index, name in enumerate(dof_names)}
+        self._dr_metadata = dict(meta.get("dr", {}))
+        self._dr_defaults = {
+            term: np.asarray(value, dtype=np.float64).copy()
+            for term, value in self._dr_metadata.get("defaults", {}).items()
+        }
         self._validate_xml_metadata_against_worker()
 
     def _position_actuation_payload(self) -> dict[str, list[float]]:
@@ -1102,12 +1118,6 @@ class MjcfSubprocessBackend(SimBackend):
         randomization: ResetRandomizationPayload | None = None,
     ) -> dict[str, dict[str, float]]:
         self._require_state("set_state")
-        if randomization is not None and not randomization.is_empty():
-            requested = ", ".join(sorted(randomization.requested_terms()))
-            raise NotImplementedError(
-                f"{self._BACKEND_LABEL} does not support reset domain randomization terms: "
-                f"{requested}."
-            )
         info = self._require_materialized()
         rows = np.asarray(env_indices, dtype=np.intp)
         if rows.ndim != 1:
@@ -1124,6 +1134,7 @@ class MjcfSubprocessBackend(SimBackend):
             raise ValueError(f"qpos must have shape ({rows.size}, {nq}), got {qpos_array.shape}")
         if qvel_array.shape != (rows.size, nv):
             raise ValueError(f"qvel must have shape ({rows.size}, {nv}), got {qvel_array.shape}")
+        wire = self._validated_dr_payload(randomization, rows)
 
         timing: dict[str, float] = {key: 0.0 for key in self._SET_STATE_TIMING_ZERO_KEYS}
         timing.update(
@@ -1142,7 +1153,14 @@ class MjcfSubprocessBackend(SimBackend):
         np.copyto(self._slots["reset_env_ids"][:count], rows.astype(np.int32))
         np.copyto(self._slots["reset_qpos"][:count], qpos_array)
         np.copyto(self._slots["reset_qvel"][:count], qvel_array)
-        payload = self._request(protocol.CMD_SET_STATE, {"count": count}, expect=protocol.CMD_READY)
+        payload = self._request(
+            protocol.CMD_SET_STATE,
+            {
+                "count": count,
+                "randomization": {term: value.tolist() for term, value in wire.items()},
+            },
+            expect=protocol.CMD_READY,
+        )
         ipc_ms = (time.perf_counter() - t0) * 1000.0
         if isinstance(payload, dict):
             worker_timing = payload.get("timing", {})
@@ -1158,8 +1176,113 @@ class MjcfSubprocessBackend(SimBackend):
         return {"timing": timing}
 
     def get_dr_capabilities(self) -> DomainRandomizationCapabilities:
-        """Advertise no DR until per-env model mutation is effect-tested."""
-        return DomainRandomizationCapabilities()
+        self._require_materialized()
+        return DomainRandomizationCapabilities(
+            supported_reset_terms=frozenset(self._dr_metadata.get("supported_reset_terms", ())),
+            supports_interval_body_velocity_delta=bool(
+                self._dr_metadata.get("supports_velocity_delta", False)
+            ),
+            supported_interval_terms=frozenset(
+                (INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA,)
+                if self._dr_metadata.get("supports_velocity_delta", False)
+                else ()
+            ),
+        )
+
+    def get_reset_term_default(self, term: str) -> np.ndarray:
+        if not self.get_dr_capabilities().supports_reset_term(term):
+            reason = self._dr_metadata.get("unsupported_reasons", {}).get(term, "unavailable")
+            raise NotImplementedError(f"{self._BACKEND_LABEL} {term}: {reason}")
+        return self._dr_defaults[term].copy()
+
+    def _validated_dr_payload(
+        self,
+        payload: ResetRandomizationPayload | None,
+        rows: np.ndarray,
+    ) -> dict[str, np.ndarray]:
+        if payload is None or payload.is_empty():
+            return {}
+        unsupported = self.get_dr_capabilities().get_unsupported_reset_terms(
+            payload.requested_terms()
+        )
+        if unsupported:
+            raise NotImplementedError(
+                f"{self._BACKEND_LABEL} unsupported reset domain randomization "
+                f"{sorted(unsupported)}: "
+                f"{self._dr_metadata.get('unsupported_reasons', {})}"
+            )
+        result = {}
+        for term in payload.requested_terms():
+            values = np.asarray(getattr(payload, term), dtype=np.float64)
+            expected = (rows.size, *self._dr_defaults[term].shape[1:])
+            if values.shape != expected or not np.isfinite(values).all():
+                raise ValueError(f"{term} requires finite values with shape {expected}")
+            if term != RESET_TERM_BODY_IPOS and np.any(values < 0):
+                raise ValueError(f"{term} must be nonnegative")
+            if term == RESET_TERM_GEOM_FRICTION and not np.array_equal(
+                values[..., 1:], self._dr_defaults[term][rows, ..., 1:]
+            ):
+                raise NotImplementedError(
+                    "Isaac reset DR supports sliding friction only; "
+                    "preserve torsional/rolling defaults"
+                )
+            result[term] = values
+        return result
+
+    def _read_dr(self, term: str) -> np.ndarray:
+        self._require_materialized()
+        values = self._request(protocol.CMD_GET_DR, None, expect=protocol.CMD_META)
+        if term not in values:
+            raise NotImplementedError(f"{self._BACKEND_LABEL} cannot read native {term}")
+        return np.asarray(values[term], dtype=np.float64).copy()
+
+    def get_body_mass(self) -> np.ndarray:
+        return self._read_dr(RESET_TERM_BODY_MASS)
+
+    def get_body_ipos(self) -> np.ndarray:
+        return self._read_dr(RESET_TERM_BODY_IPOS)
+
+    def get_geom_friction(self) -> np.ndarray:
+        return self._read_dr(RESET_TERM_GEOM_FRICTION)
+
+    def get_geom_names(self) -> tuple[str, ...]:
+        self._require_materialized()
+        return tuple(self._dr_metadata.get("geom_names", ()))
+
+    def get_geom_id(self, name: str) -> int:
+        try:
+            return self.get_geom_names().index(name)
+        except ValueError as exc:
+            raise ValueError(f"{self._BACKEND_LABEL} has no verified native geom {name!r}") from exc
+
+    def get_geom_body_ids(self) -> np.ndarray:
+        self._require_materialized()
+        return np.asarray(self._dr_metadata.get("geom_body_ids", ()), dtype=np.int32)
+
+    def get_geom_contact_masks(self) -> tuple[np.ndarray, np.ndarray]:
+        self._require_materialized()
+        masks = self._dr_metadata.get("geom_contact_masks", ((), ()))
+        return np.asarray(masks[0], dtype=np.int32), np.asarray(masks[1], dtype=np.int32)
+
+    def _interval_term_handlers(self) -> dict[str, Any]:
+        return self._dr_handlers
+
+    def _apply_root_velocity_delta(self, op: IntervalTermOp) -> None:
+        if not self.get_dr_capabilities().supports_interval_term(op.term):
+            raise NotImplementedError(f"{self._BACKEND_LABEL} does not support {op.term}")
+        bodies = np.asarray(op.body_ids)
+        delta = np.asarray(op.payload, dtype=np.float32)
+        if bodies.shape != (1,) or bodies[0] != self._base_body_id:
+            raise NotImplementedError("Isaac velocity delta supports the floating root only")
+        if delta.shape != (self._num_envs, 1, 3) or not np.isfinite(delta).all():
+            raise ValueError("root velocity delta requires finite (num_envs, 1, 3) values")
+        rows = np.flatnonzero(np.any(delta[:, 0] != 0, axis=-1)).astype(np.int32)
+        if rows.size:
+            self._request(
+                protocol.CMD_VELOCITY_DELTA,
+                {"env_ids": rows.tolist(), "delta": delta[rows, 0].tolist()},
+                expect=protocol.CMD_READY,
+            )
 
     # ------------------------------------------------------------------ #
     # Native rendering / playback (worker-owned viewer and camera sensor)

@@ -35,6 +35,10 @@ MOTION_PINS = {
         "motions/g1/dance1_subject2_part.npz",
         "b530b9f4301d2499d619cdb22efd37cd26aa2aacef4b866c16a45f510ff83355",
     ),
+    "G1MotionTrackingDeploy": (
+        "motions/g1/dance1_subject2_part.npz",
+        "b530b9f4301d2499d619cdb22efd37cd26aa2aacef4b866c16a45f510ff83355",
+    ),
 }
 
 
@@ -59,7 +63,12 @@ def _task_behavior(cfg: DictConfig) -> Any:
     for backend in SOURCE_ORDER:
         for suffix in ("device_id", "worker_timeout_s", "integrator"):
             env.pop(f"{backend}_{suffix}", None)
-    env["scene"]["entities"]["robot"].pop("geom_names", None)
+    env.pop("isaacgym_use_gpu_pipeline", None)
+    env.pop("isaacgym_use_gpu_physx", None)
+    # Geometry selection affects DR. Historical owners without events may use
+    # backend-specific geometry metadata, but DR owners must agree exactly.
+    if not env.get("events"):
+        env["scene"]["entities"]["robot"].pop("geom_names", None)
     return env, OmegaConf.to_container(cfg.reward, resolve=True)
 
 

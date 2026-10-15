@@ -52,6 +52,7 @@ class _WorkerContext:
         self.sim_dt = 0.0
         self.device = "cpu"
         self.use_gpu_pipeline = False
+        self.use_gpu_physx = False
         self.env_handles: List[Any] = []
         self.actor_handles: List[Any] = []
         self.slots: Dict[str, np.ndarray] = {}
@@ -63,7 +64,9 @@ class _WorkerContext:
         self._reset_kinematics: Any = None
         self._initial_reset: Any = None
         self._pending_reset_rows: Any = None
+        self._pending_root_rows: Any = None
         self._body_com: Any = None
+        self._dr: Any = None
         # Native rendering state (viewer and/or camera sensor).  Both live in
         # this process because the sim handle does.
         self.graphics_device_id = -1
@@ -97,9 +100,14 @@ class _WorkerContext:
         gymapi = self.gymapi
         self.num_envs = int(payload["num_envs"])
         self._pending_reset_rows = np.zeros(self.num_envs, dtype=bool)
+        self._pending_root_rows = np.zeros(self.num_envs, dtype=bool)
         self.sim_dt = float(payload["sim_dt"])
         device_id = int(payload.get("device_id", 0))
-        self.use_gpu_pipeline = device_id >= 0
+        dr = _load_module(os.path.join(os.path.dirname(__file__), "dr.py"), "unisim_isaacgym_dr")
+        self.use_gpu_physx = dr.resolve_gpu_physx(device_id, payload.get("use_gpu_physx"))
+        self.use_gpu_pipeline = dr.resolve_gpu_pipeline(
+            device_id, payload.get("use_gpu_pipeline"), use_gpu_physx=self.use_gpu_physx
+        )
         self.device = "cuda:%d" % device_id if self.use_gpu_pipeline else "cpu"
 
         self.gym = gymapi.acquire_gym()
@@ -112,13 +120,15 @@ class _WorkerContext:
         sim_params.physx.num_position_iterations = 4
         sim_params.physx.num_velocity_iterations = 1
         sim_params.physx.num_threads = 0
-        sim_params.physx.use_gpu = self.use_gpu_pipeline
+        # CPU tensors alone do not make runtime COM updates safe: Preview 4's
+        # GPU PhysX retains stale articulation frames. CPU physics is opt-in.
+        sim_params.physx.use_gpu = self.use_gpu_physx
         sim_params.use_gpu_pipeline = self.use_gpu_pipeline
         # The graphics context is enabled whenever the sim runs on a GPU
         # device.  It opens no window by itself (only create_viewer does) and
         # is required for both the interactive viewer and headless camera
-        # capture; the cost for training-only runs is negligible.  CPU-pipeline
-        # sims get no graphics context and fail closed on render requests.
+        # capture. A CPU physics/tensor opt-in may keep a CUDA graphics device;
+        # a negative device id disables graphics and fails closed on rendering.
         self.graphics_device_id = device_id if device_id >= 0 else -1
         self.sim = self.gym.create_sim(
             device_id, self.graphics_device_id, gymapi.SIM_PHYSX, sim_params
@@ -191,10 +201,16 @@ class _WorkerContext:
             self.env_handles.append(env_handle)
             self.actor_handles.append(actor_handle)
 
-        properties = self.gym.get_actor_rigid_body_properties(
-            self.env_handles[0], self.actor_handles[0]
+        self._dr = dr.ActorRandomization(
+            self.gym,
+            self.env_handles,
+            self.actor_handles,
+            list(self.gym.get_asset_rigid_body_names(asset)),
+            list(payload.get("dr_geoms", [])),
+            self.use_gpu_pipeline,
+            self.use_gpu_physx,
         )
-        self._body_com = np.asarray([[p.com.x, p.com.y, p.com.z] for p in properties])
+        self._body_com = self._dr.defaults["body_ipos"].copy()
         self.gym.prepare_sim(self.sim)
         self._acquire_tensors()
         self._refresh_tensors()
@@ -218,7 +234,9 @@ class _WorkerContext:
             "effort": effort.tolist(),
             "gravity": [0.0, 0.0, -9.81],
             "use_gpu_pipeline": self.use_gpu_pipeline,
+            "use_gpu_physx": self.use_gpu_physx,
             "graphics_enabled": self.graphics_device_id >= 0,
+            "dr": self._dr.metadata(),
         }
 
     def _apply_actuator_props(self, dof_props: Any, payload: Dict[str, Any]) -> None:
@@ -355,7 +373,9 @@ class _WorkerContext:
 
     def refresh_state_slots(self) -> None:
         """Copy the latest tensor state into every host-visible shm slot."""
-        if self._pending_reset_rows is not None and self._pending_reset_rows.any():
+        if (self._pending_reset_rows is not None and self._pending_reset_rows.any()) or (
+            self._pending_root_rows is not None and self._pending_root_rows.any()
+        ):
             # REFRESH cannot replace staged resets with the previous native state.
             return
         protocol = self.protocol
@@ -366,7 +386,8 @@ class _WorkerContext:
         root_slot[:, 3:7] = protocol.xyzw_to_wxyz(root[:, 3:7])
         root_slot[:, 7:13] = root[:, 7:13]
         root_slot[:, 7:10] -= np.cross(
-            root_slot[:, 10:13], protocol.quat_rotate(root_slot[:, 3:7], self._body_com[0])
+            root_slot[:, 10:13],
+            protocol.quat_rotate(root_slot[:, 3:7], self._com_rows()[:, 0]),
         )
         np.copyto(
             self.slots["dof_state"],
@@ -381,7 +402,7 @@ class _WorkerContext:
         # velocities at link origins, including the free root.
         body_slot[:, :, 7:10] -= np.cross(
             body_slot[:, :, 10:13],
-            protocol.quat_rotate(body_slot[:, :, 3:7], self._body_com),
+            protocol.quat_rotate(body_slot[:, :, 3:7], self._com_rows()),
         )
         np.copyto(
             self.slots["contact_force"],
@@ -425,7 +446,10 @@ class _WorkerContext:
     def _flush_reset_writes(self) -> None:
         # Gym permits each tensor setter only once between simulate calls.
         # Multiple partial resets (including INIT then motion reset) coalesce here.
-        rows = np.flatnonzero(self._pending_reset_rows).astype(np.int32)
+        root_rows = self._pending_reset_rows.copy()
+        if self._pending_root_rows is not None:
+            root_rows |= self._pending_root_rows
+        rows = np.flatnonzero(root_rows).astype(np.int32)
         if not len(rows):
             return
         ids = self.torch.from_numpy(rows).to(self.device)
@@ -435,13 +459,60 @@ class _WorkerContext:
             self.gymtorch.unwrap_tensor(ids),
             len(rows),
         )
-        self.gym.set_dof_state_tensor_indexed(
-            self.sim,
-            self.gymtorch.unwrap_tensor(self._dof_state),
-            self.gymtorch.unwrap_tensor(ids),
-            len(rows),
-        )
+        dof_rows = np.flatnonzero(self._pending_reset_rows).astype(np.int32)
+        if len(dof_rows):
+            dof_ids = self.torch.from_numpy(dof_rows).to(self.device)
+            self.gym.set_dof_state_tensor_indexed(
+                self.sim,
+                self.gymtorch.unwrap_tensor(self._dof_state),
+                self.gymtorch.unwrap_tensor(dof_ids),
+                len(dof_rows),
+            )
         self._pending_reset_rows[:] = False
+        if self._pending_root_rows is not None:
+            self._pending_root_rows[:] = False
+
+    def _com_rows(self, env_ids: Any = None) -> np.ndarray:
+        offsets = np.broadcast_to(self._body_com, (self.num_envs, self.num_bodies, 3))
+        return offsets if env_ids is None else offsets[env_ids]
+
+    def get_dr(self) -> Dict[str, np.ndarray]:
+        if self._dr is None:
+            raise RuntimeError("IsaacGym native randomization properties are not initialized")
+        return self._dr.read()
+
+    def velocity_delta(self, payload: Dict[str, Any]) -> None:
+        """Stage only world root linear velocity; commit with the next STEP.
+
+        Gym tensor setters are deferred until simulate and may be called only
+        once per step. Keep a root-only mask, so kicks do not trigger a DOF
+        setter, reset contacts, or overwrite another environment's reset.
+        """
+        rows = np.asarray(payload["env_ids"])
+        delta = np.asarray(payload["delta"], dtype=np.float32)
+        if (
+            rows.ndim != 1
+            or not np.issubdtype(rows.dtype, np.integer)
+            or np.any(rows < 0)
+            or np.any(rows >= self.num_envs)
+            or len(np.unique(rows)) != len(rows)
+        ):
+            raise ValueError("IsaacGym velocity delta requires distinct valid environment IDs")
+        if delta.shape != (len(rows), 3) or not np.isfinite(delta).all():
+            raise ValueError(
+                "IsaacGym world linear velocity delta must be finite with shape (K, 3)"
+            )
+        if not len(rows):
+            return
+        ids = self.torch.from_numpy(rows.astype(np.int32)).to(self.device).long()
+        roots = self._root_state.view(self.num_envs, -1, 13)
+        current = roots[ids, 0, 7:10].cpu().numpy().copy()
+        roots[ids, 0, 7:10] = self.torch.from_numpy(current + delta).to(self.device)
+        self.slots["root_state"][rows, 7:10] += delta
+        self.slots["body_state"][rows, :, 7:10] += delta[:, None, :]
+        if self._pending_root_rows is None:
+            self._pending_root_rows = np.zeros(self.num_envs, dtype=bool)
+        self._pending_root_rows[rows] = True
 
     def set_state(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         protocol = self.protocol
@@ -453,6 +524,14 @@ class _WorkerContext:
         qpos = np.ascontiguousarray(self.slots["reset_qpos"][:count])
         qvel = np.ascontiguousarray(self.slots["reset_qvel"][:count])
 
+        randomization = payload.get("randomization") or {}
+        if randomization:
+            if self._dr is None:
+                raise RuntimeError("IsaacGym native randomization properties are not initialized")
+            readback = self._dr.apply(env_ids, randomization)
+            if "body_ipos" in randomization:
+                self._body_com[env_ids] = readback["body_ipos"]
+
         root = np.zeros((count, 13), dtype=np.float32)
         root[:, 0:3] = qpos[:, 0:3]
         root[:, 3:7] = protocol.wxyz_to_xyzw(qpos[:, 3:7])
@@ -461,7 +540,7 @@ class _WorkerContext:
         # states take world-frame angular velocity.
         root[:, 10:13] = protocol.quat_rotate(qpos[:, 3:7], qvel[:, 3:6]).astype(np.float32)
         root[:, 7:10] += np.cross(
-            root[:, 10:13], protocol.quat_rotate(qpos[:, 3:7], self._body_com[0])
+            root[:, 10:13], protocol.quat_rotate(qpos[:, 3:7], self._com_rows(env_ids)[:, 0])
         )
         # Stage indexed writes in the wrapped buffers. STEP commits their union
         # once; one actor per env makes the global actor index equal the env ID.
@@ -489,6 +568,7 @@ class _WorkerContext:
             "num_dof": self.num_dof,
             "num_bodies": self.num_bodies,
             "use_gpu_pipeline": self.use_gpu_pipeline,
+            "use_gpu_physx": self.use_gpu_physx,
             "graphics_enabled": self.graphics_device_id >= 0,
         }
 
@@ -643,6 +723,11 @@ def _dispatch(ctx: _WorkerContext, protocol: Any, cmd: str, payload: Any) -> Tup
         return protocol.CMD_READY, None
     if cmd == protocol.CMD_GET_META:
         return protocol.CMD_META, ctx.get_meta()
+    if cmd == protocol.CMD_GET_DR:
+        return protocol.CMD_META, ctx.get_dr()
+    if cmd == protocol.CMD_VELOCITY_DELTA:
+        ctx.velocity_delta(payload)
+        return protocol.CMD_READY, None
     if cmd == protocol.CMD_INIT_RENDERER:
         return protocol.CMD_META, ctx.init_renderer(payload)
     if cmd == protocol.CMD_RENDER_FRAME:

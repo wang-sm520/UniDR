@@ -74,6 +74,10 @@ def env_backend_kwargs(cfg: "EnvCfg") -> dict[str, Any]:
         value = getattr(cfg, name)
         if value is not None:
             result[name] = value
+    for name in ("isaacgym_use_gpu_pipeline", "isaacgym_use_gpu_physx"):
+        value = getattr(cfg, name)
+        if value is not None:
+            result[name] = value
     # Keep the optional key absent for legacy unisim-core releases that do not
     # know about Genesis' explicit device argument.  Once a rank selects a
     # device the key is added below and ``create_backend`` supplies a narrow

@@ -344,13 +344,21 @@ def test_go1_flat_registry_executes_real_manager_runtime(
         env.close()
 
 
-def test_go1_motrix_velocity_push_request_fails_closed() -> None:
+def test_go1_motrix_accepts_explicit_linear_velocity_push() -> None:
     _, motrix_cfg, _ = _materialize("ppo", ("task=go1_joystick_flat/motrix",))
     _, mujoco_cfg, _ = _materialize("ppo", ("task=go1_joystick_flat/mujoco",))
     motrix_cfg.events["push_robot"] = deepcopy(mujoco_cfg.events["push_robot"])
+    motrix_cfg.events["push_robot"].interval_range_s = (0.001, 0.001)
 
     try:
-        with pytest.raises(NotImplementedError, match="interval root velocity delta.*motrix"):
-            make_manager_based_rl_env(motrix_cfg, num_envs=1, backend_type="motrix")
+        env = make_manager_based_rl_env(motrix_cfg, num_envs=1, backend_type="motrix")
     except ImportError as exc:
         pytest.skip(f"motrix runtime unavailable: {exc}")
+    try:
+        assert "push_robot" in env.event_manager.active_terms["interval"]
+        env.reset(seed=7)
+        state = env.step(np.zeros((1, 12), dtype=np.float32))
+        assert all(np.isfinite(value).all() for value in state.obs.values())
+        assert np.isfinite(state.reward).all()
+    finally:
+        env.close()

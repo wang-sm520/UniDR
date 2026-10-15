@@ -556,12 +556,61 @@ class _ModelFieldRandomizer(ManagerTermBase):
 
 
 class GeomFriction(_ModelFieldRandomizer):
-    """Pinned mjlab-style geom friction randomization through the reset payload."""
+    """Geom friction DR with optional uniformly sampled, equally spaced levels.
+
+    ``num_buckets=None`` preserves continuous sampling. An integer >= 2 uses
+    that many levels, including both range endpoints, for uniform absolute
+    friction only. Identical ranges share one draw per environment when
+    ``shared_random=True``; geometry bindings and levels are cached at init.
+    """
 
     _term_name = "geom_friction"
     _field_width = 3
     _default_axes = (0,)
     _valid_axes = (0, 1, 2)
+    _PARAMS = _ModelFieldRandomizer._PARAMS | {"num_buckets"}
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self._bucket_groups: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
+        count = cfg.params.get("num_buckets")
+        if count is None:
+            return
+        if isinstance(count, bool) or not isinstance(count, (int, np.integer)):
+            raise TypeError("geom_friction num_buckets must be an integer >= 2 or None")
+        if count < 2:
+            raise ValueError("geom_friction num_buckets must be >= 2")
+        if self._distribution != "uniform" or self._operation != "abs":
+            raise ValueError(
+                "geom_friction num_buckets requires uniform distribution and abs operation"
+            )
+        for axis in self._axes:
+            groups: dict[tuple[float, float], list[int]] = {}
+            for index, bounds in enumerate(self._ranges[:, axis]):
+                lower, upper = map(float, bounds)
+                if lower < 0 or lower >= upper:
+                    raise ValueError("geom_friction bucket ranges require 0 <= lower < upper")
+                groups.setdefault((lower, upper), []).append(index)
+            self._bucket_groups[axis] = []
+            for (lower, upper), indices in groups.items():
+                levels = np.linspace(lower, upper, int(count))
+                if not np.all(np.diff(levels) > 0):
+                    raise ValueError("geom_friction bucket levels must be distinct")
+                levels.setflags(write=False)
+                self._bucket_groups[axis].append((np.asarray(indices, dtype=np.intp), levels))
+
+    def _sample_axis(self, env: ManagerBasedRlEnv, axis: int, count: int) -> np.ndarray:
+        if not self._bucket_groups:
+            return super()._sample_axis(env, axis, count)
+        samples = np.empty((count, len(self._local_ids)), dtype=np.float64)
+        for indices, levels in self._bucket_groups[axis]:
+            width = 1 if self._shared_random else len(indices)
+            samples[:, indices] = levels[env.rng.integers(len(levels), size=(count, width))]
+        return samples
+
+    def __call__(self, *args: Any, num_buckets: int | None = None, **kwargs: Any) -> None:
+        del num_buckets  # Like ranges and axes, the validated value is bound at init.
+        super().__call__(*args, **kwargs)
 
     def _bind(
         self,

@@ -673,6 +673,166 @@ def test_model_field_terms_use_cached_selectors_and_one_dense_reset_payload() ->
     np.testing.assert_allclose(payload.geom_friction, [expected_friction] * 2)
 
 
+def _friction_manager(env: ManagerBasedRlEnv, **params: Any) -> EventManager:
+    return EventManager(
+        {
+            "friction": EventTermCfg(
+                func=mdp.geom_friction,
+                mode="reset",
+                params={
+                    "asset_cfg": SceneEntityCfg("robot", geom_names=".*"),
+                    "ranges": (0.3, 1.2),
+                    **params,
+                },
+            )
+        },
+        env,
+    )
+
+
+@pytest.mark.parametrize("explicit_none", [False, True])
+@pytest.mark.parametrize("shared", [False, True])
+def test_friction_without_buckets_preserves_continuous_values_and_rng(explicit_none, shared):
+    env, backend, transaction = _transaction_env(rng_seed=31)
+    manager = _friction_manager(
+        env, shared_random=shared, **({"num_buckets": None} if explicit_none else {})
+    )
+    ids = np.array([2, 0], dtype=np.int32)
+    reference_rng = np.random.default_rng(31)
+    draws = reference_rng.uniform(0.3, 1.2, size=(2, 1 if shared else 3))
+    with transaction.scoped(ids):
+        manager.apply(mode="reset", env_ids=ids, global_env_step_count=0)
+    payload = backend.randomization_calls[-1]
+    assert payload is not None and payload.geom_friction is not None
+    written_ids = backend.set_state_calls[-1][0]
+    # Transactions may reorder rows, but each draw must stay with its environment.
+    order = [list(ids).index(int(row)) for row in written_ids]
+    np.testing.assert_array_equal(
+        payload.geom_friction[..., 0], np.broadcast_to(draws, (2, 3))[order]
+    )
+    np.testing.assert_array_equal(
+        payload.geom_friction[..., 1:], np.broadcast_to(backend.geom_friction[..., 1:], (2, 3, 2))
+    )
+    assert env.rng.bit_generator.state == reference_rng.bit_generator.state
+
+
+def test_friction_buckets_cover_both_endpoints_at_declared_spacing(monkeypatch):
+    monkeypatch.setattr(_Backend, "num_envs", 9001)
+    env, backend, transaction = _transaction_env()
+    manager = _friction_manager(env, shared_random=True, num_buckets=9001)
+
+    class EveryIndex:
+        def integers(self, high, size):
+            assert high == 9001 and size == (9001, 1)
+            return np.arange(high)[:, None]
+
+    env.rng = cast(Any, EveryIndex())
+    ids = np.arange(9001, dtype=np.int32)
+    with transaction.scoped(ids):
+        manager.apply(mode="reset", env_ids=ids, global_env_step_count=0)
+        assert not backend.set_state_calls
+    assert len(backend.set_state_calls) == 1
+    payload = backend.randomization_calls[-1]
+    assert payload is not None and payload.geom_friction is not None
+    values = payload.geom_friction[..., 0]
+    assert values[0, 0] == 0.3 and values[-1, 0] == 1.2
+    np.testing.assert_allclose(np.diff(values[:, 0]), 1e-4, rtol=0, atol=3e-16)
+    np.testing.assert_array_equal(values, np.broadcast_to(values[:, :1], values.shape))
+    # The actual float32 values sent to native APIs cannot alias at six decimals.
+    assert len({f"{value:.6f}" for value in values[:, 0].astype(np.float32)}) == 9001
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_friction_buckets_use_uniform_indices_and_preserve_rows_and_geometry(shared):
+    env, backend, transaction = _transaction_env(per_world_defaults=True, rng_seed=37)
+    manager = _friction_manager(
+        env,
+        asset_cfg=SceneEntityCfg("robot", geom_names=("base_geom", "foot"), preserve_order=True),
+        shared_random=shared,
+        num_buckets=3,
+    )
+    ids = np.array([2, 0], dtype=np.int32)
+    reference_rng = np.random.default_rng(37)
+    for step in range(2):
+        draws = np.array([0.3, 0.75, 1.2])[reference_rng.integers(3, size=(2, 1 if shared else 2))]
+        with transaction.scoped(ids):
+            manager.apply(mode="reset", env_ids=ids, global_env_step_count=step)
+        written_ids = backend.set_state_calls[-1][0]
+        assert set(written_ids) == {0, 2}
+        expected = backend.geom_friction[written_ids].copy()
+        order = [list(ids).index(int(row)) for row in written_ids]
+        expected[:, [2, 1], 0] = draws[order]
+        payload = backend.randomization_calls[-1]
+        assert payload is not None and payload.geom_friction is not None
+        np.testing.assert_array_equal(payload.geom_friction, expected)
+    assert env.rng.bit_generator.state == reference_rng.bit_generator.state
+
+
+def test_friction_bucket_groups_share_only_matching_ranges():
+    env, backend, transaction = _transaction_env(rng_seed=41)
+    manager = _friction_manager(
+        env,
+        ranges={"floor": (0.4, 0.8), "foot|base_geom": (0.3, 1.2)},
+        shared_random=True,
+        num_buckets=3,
+    )
+    ids = np.array([0, 2], dtype=np.int32)
+    rng = np.random.default_rng(41)
+    expected_floor = np.array([0.4, 0.6, 0.8])[rng.integers(3, size=(2, 1))]
+    expected_feet = np.array([0.3, 0.75, 1.2])[rng.integers(3, size=(2, 1))]
+    with transaction.scoped(ids):
+        manager.apply(mode="reset", env_ids=ids, global_env_step_count=0)
+    payload = backend.randomization_calls[-1]
+    assert payload is not None and payload.geom_friction is not None
+    np.testing.assert_allclose(payload.geom_friction[:, :1, 0], expected_floor, atol=1e-15)
+    np.testing.assert_array_equal(
+        payload.geom_friction[:, 1:, 0], np.repeat(expected_feet, 2, axis=1)
+    )
+    assert env.rng.bit_generator.state == rng.bit_generator.state
+
+
+@pytest.mark.parametrize(
+    "params, error, match",
+    [
+        ({"num_buckets": True}, TypeError, "integer"),
+        ({"num_buckets": 3.0}, TypeError, "integer"),
+        ({"num_buckets": 1}, ValueError, ">= 2"),
+        ({"num_buckets": 0}, ValueError, ">= 2"),
+        ({"distribution": "gaussian"}, ValueError, "uniform"),
+        ({"distribution": "log_uniform"}, ValueError, "uniform"),
+        ({"operation": "scale"}, ValueError, "abs"),
+        ({"operation": "add"}, ValueError, "abs"),
+        ({"ranges": (-0.1, 1.0)}, ValueError, "lower"),
+        ({"ranges": (0.5, 0.5)}, ValueError, "lower"),
+        ({"ranges": (1.2, 0.3)}, ValueError, "lower bound"),
+        ({"ranges": (0.3, np.inf)}, ValueError, "finite"),
+        ({"ranges": (0.3, np.nan)}, ValueError, "finite"),
+        ({"ranges": (1.0, np.nextafter(1.0, 2.0))}, ValueError, "distinct"),
+    ],
+)
+def test_invalid_friction_bucket_configuration_fails_before_reset(params, error, match):
+    env, backend, _ = _transaction_env()
+    with pytest.raises(error, match=match):
+        _friction_manager(env, **{"num_buckets": 3, **params})
+    assert not backend.set_state_calls
+
+
+def test_friction_bucket_option_does_not_expand_armature_contract():
+    env, backend, _ = _transaction_env()
+    with pytest.raises(ValueError, match="unknown parameters.*num_buckets"):
+        EventManager(
+            {
+                "armature": EventTermCfg(
+                    func=mdp.joint_armature,
+                    mode="reset",
+                    params={"ranges": (0.3, 1.2), "num_buckets": 3},
+                )
+            },
+            env,
+        )
+    assert not backend.set_state_calls
+
+
 def test_model_field_term_uses_selected_per_world_default_rows() -> None:
     env, backend, transaction = _transaction_env(
         per_world_defaults=True,

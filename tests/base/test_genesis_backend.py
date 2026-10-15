@@ -417,10 +417,23 @@ def test_bind_sensor_data_view(fake_genesis, tiny_model_file: str) -> None:
 def test_dr_capabilities_and_reset_randomization(fake_genesis, tiny_model_file: str) -> None:
     backend = _backend(tiny_model_file)
     caps = backend.get_dr_capabilities()
-    assert caps.supported_reset_terms == {"body_mass", "base_mass_delta", "kp", "kd"}
+    assert caps.supported_reset_terms == {
+        "body_mass",
+        "base_mass_delta",
+        "kp",
+        "kd",
+        "body_ipos",
+        "base_com_offset",
+        "geom_friction",
+    }
     assert caps.supports_interval_body_force is True
     assert caps.supports_interval_push is False
-    assert caps.supports_interval_body_velocity_delta is False
+    assert caps.supports_interval_body_velocity_delta is True
+    assert caps.supports_interval_term("body_linear_velocity_delta")
+    assert not caps.supports_interval_term("body_angular_velocity_delta")
+    default_com = backend.get_reset_term_default("body_ipos")
+    np.testing.assert_array_equal(default_com, backend.get_body_ipos())
+    assert not default_com.flags.writeable
 
     entity = backend._entity
     rows = np.array([1, 3], dtype=np.int32)
@@ -469,12 +482,17 @@ def test_interval_randomization_and_body_force(fake_genesis, tiny_model_file: st
         backend.apply_interval_randomization(
             IntervalRandomizationPlan(push_perturbation_limit=np.ones(3))
         )
-    with pytest.raises(
-        NotImplementedError, match="does not support interval term 'body_linear_velocity_delta'"
-    ):
+    # A zero kick is a no-op; a non-root body still cannot be kicked directly.
+    backend.apply_interval_randomization(
+        IntervalRandomizationPlan(
+            body_ids=np.array([1], dtype=np.int32),
+            body_linear_velocity_delta=np.zeros((4, 1, 3), dtype=np.float32),
+        )
+    )
+    with pytest.raises(NotImplementedError, match="requires the free base body"):
         backend.apply_interval_randomization(
             IntervalRandomizationPlan(
-                body_ids=np.array([1], dtype=np.int32),
+                body_ids=np.array([3], dtype=np.int32),
                 body_linear_velocity_delta=np.zeros((4, 1, 3), dtype=np.float32),
             )
         )
@@ -487,9 +505,6 @@ def test_interval_randomization_and_body_force(fake_genesis, tiny_model_file: st
 def test_unsupported_contract_surface_fails_closed(fake_genesis, tiny_model_file: str) -> None:
     backend = _backend(tiny_model_file)
     for call, match in (
-        (lambda: backend.get_geom_id("floor"), "geom ids"),
-        (lambda: backend.get_geom_size("floor"), "geom sizes"),
-        (lambda: backend.get_geom_names(), "geom names"),
         (lambda: backend.get_site_ids(["imu_site"]), "get_site_ids"),
         (lambda: backend.get_site_jacobian_w(0, np.array([6])), "get_site_jacobian_w"),
         (

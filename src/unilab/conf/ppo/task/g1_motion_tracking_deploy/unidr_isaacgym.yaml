@@ -1,0 +1,14 @@
+# @package _global_
+defaults:
+  - /task/g1_motion_tracking_deploy/unidr
+  - _self_
+
+training:
+  sim_backend: isaacgym
+
+env:
+  isaacgym_device_id: 0
+  # Preview 4 GPU PhysX moves joint anchors after runtime COM changes.
+  # Keep per-reset COM DR with CPU PhysX; the collector may still use CUDA.
+  isaacgym_use_gpu_physx: false
+  isaacgym_use_gpu_pipeline: false

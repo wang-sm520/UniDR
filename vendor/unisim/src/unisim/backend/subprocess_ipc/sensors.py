@@ -170,6 +170,8 @@ class SceneMetadata:
     """Per-joint ``armature`` aligned with ``joint_names`` (defaults-class resolved)."""
     joint_frictionloss: tuple[float, ...] = ()
     """Per-joint ``frictionloss`` aligned with ``joint_names`` (defaults-class resolved)."""
+    dr_geoms: tuple[dict, ...] = ()
+    """Named, contact-enabled body geometry, resolved once for native DR binding."""
 
 
 def _iter_scene_files(model_file: Path) -> list[Path]:
@@ -284,8 +286,31 @@ def _scan_one_file(path: Path, metadata: dict) -> None:
                         local_quat[3],
                     ),
                 )
-            elif child.tag == "geom" and child.get("name"):
-                metadata["geom_body"][child.get("name")] = body_name
+            elif child.tag == "geom":
+                attrs = _resolved_attrs(
+                    classes,
+                    child.get("class", body_class),
+                    "geom",
+                    dict(child.attrib),
+                    what=f"geom on body {body_name!r}",
+                )
+                if child.get("name"):
+                    metadata["geom_body"][child.get("name")] = body_name
+                contype = int(attrs.get("contype", 1))
+                conaffinity = int(attrs.get("conaffinity", 1))
+                if contype or conaffinity:
+                    friction = [float(v) for v in attrs.get("friction", "1 .005 .0001").split()]
+                    friction += [0.005, 0.0001][max(0, len(friction) - 1) :]
+                    metadata["dr_geoms"].append(
+                        {
+                            **attrs,
+                            "name": child.get("name", ""),
+                            "body": body_name,
+                            "friction": friction,
+                            "contype": contype,
+                            "conaffinity": conaffinity,
+                        }
+                    )
             elif child.tag == "joint" and child.get("name"):
                 # Single-DoF joint names in MJCF document order, matching the
                 # joint section of keyframe/qpos (qpos[7:]). Free joints are
@@ -554,6 +579,7 @@ def scan_scene_metadata(model_file: str, *, backend_label: str = "subprocess") -
         "site_frames": {},
         "site_attrs": {},
         "geom_body": {},
+        "dr_geoms": [],
         "sensors": [],
         "keyframes": {},
         "joint_names": [],
@@ -612,6 +638,7 @@ def scan_scene_metadata(model_file: str, *, backend_label: str = "subprocess") -
         joint_ranges=tuple(raw["joint_ranges"]),
         joint_armature=tuple(raw["joint_armature"]),
         joint_frictionloss=tuple(raw["joint_frictionloss"]),
+        dr_geoms=tuple(raw["dr_geoms"]),
     )
 
 

@@ -9,6 +9,7 @@ import numpy as np
 
 from unisim.dr.types import (
     INTERVAL_TERM_BODY_FORCE,
+    INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA,
     INTERVAL_TERM_PUSH,
     RESET_TERM_BASE_COM,
     RESET_TERM_BASE_MASS,
@@ -232,6 +233,11 @@ class MotrixBackend(SimBackend):
             self._model.get_link(push_body), f"Push link '{push_body}' not found in Motrix model"
         )
         self._body_floatingbase = self._body.floatingbase
+        self._root_linear_velocity_indices = (
+            None
+            if self._body_floatingbase is None
+            else np.asarray(self._body_floatingbase.dof_vel_indices[:3], dtype=np.intp)
+        )
         self._joint_dof_pos_indices = np.asarray(self._model.joint_dof_pos_indices, dtype=np.intp)
         self._joint_dof_vel_indices = np.asarray(self._model.joint_dof_vel_indices, dtype=np.intp)
         self._joint_dof_pos_slice = _contiguous_slice(self._joint_dof_pos_indices)
@@ -886,10 +892,16 @@ class MotrixBackend(SimBackend):
         return DomainRandomizationCapabilities(
             supported_reset_terms=frozenset(supported_reset_terms),
             supports_interval_push=True,
-            supports_interval_body_velocity_delta=False,
+            supports_interval_body_velocity_delta=getattr(self, "_body_floatingbase", None)
+            is not None,
             supports_interval_body_force=getattr(self, "_supports_external_force", False),
             supported_interval_terms=frozenset(
                 {INTERVAL_TERM_PUSH}
+                | (
+                    {INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA}
+                    if getattr(self, "_body_floatingbase", None) is not None
+                    else set()
+                )
                 | (
                     {INTERVAL_TERM_BODY_FORCE}
                     if getattr(self, "_supports_external_force", False)
@@ -923,16 +935,36 @@ class MotrixBackend(SimBackend):
     _interval_term_handler_cache: dict[str, Callable[[IntervalTermOp], None]] | None = None
 
     def _interval_term_handlers(self) -> dict[str, Callable[[IntervalTermOp], None]]:
-        # Built lazily once.  Torque, angular-velocity and linear-velocity
-        # terms intentionally have no handler and fail closed in the base
-        # dispatch; body force stays gated inside ``apply_body_force`` on the
-        # runtime external-force API probe.
+        # Angular velocity remains unsupported; linear kicks require a free base.
         if self._interval_term_handler_cache is None:
             self._interval_term_handler_cache = {
                 INTERVAL_TERM_PUSH: lambda op: self.push_robots(op.payload),
                 INTERVAL_TERM_BODY_FORCE: lambda op: self.apply_body_force(op.body_ids, op.payload),
+                INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA: self._apply_linear_velocity_delta,
             }
         return self._interval_term_handler_cache
+
+    def _apply_linear_velocity_delta(self, op: IntervalTermOp) -> None:
+        ids = np.asarray(op.body_ids, dtype=np.int32).reshape(-1)
+        if self._root_linear_velocity_indices is None or ids.tolist() != [
+            int(self._body_link.index)
+        ]:
+            raise NotImplementedError("Motrix linear velocity delta requires the free base body")
+        delta = np.asarray(op.payload, dtype=np.float32)
+        expected = (self._num_envs, 1, 3)
+        if delta.shape != expected or not np.all(np.isfinite(delta)):
+            raise ValueError(f"body_linear_velocity_delta must be finite with shape {expected}")
+        mask = np.any(delta[:, 0] != 0, axis=1)
+        if not np.any(mask):
+            return
+        data = self._data[mask]
+        velocity = np.asarray(data.dof_vel, dtype=np.float32).copy()
+        velocity[:, self._root_linear_velocity_indices] += delta[mask, 0]
+        data.set_dof_vel(np.ascontiguousarray(velocity))
+        # Without FK, native link/sensor velocities remain stale after a qvel write.
+        # FK refreshes those reads without changing time, controls, or DR overrides.
+        self._model.forward_kinematic(data)
+        self._invalidate_link_velocity_cache()
 
     def get_play_capabilities(self) -> BackendPlayCapabilities:
         return BackendPlayCapabilities(

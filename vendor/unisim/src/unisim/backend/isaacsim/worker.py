@@ -19,6 +19,7 @@ import math
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -397,6 +398,7 @@ class _WorkerContext:
         # this ordering explicit so a real Kit worker does not accidentally
         # construct an Articulation against an uninitialized context.
         self.robot = Articulation(robot_cfg)
+        dr_module = _load_protocol(str(Path(__file__).with_name("dr.py")))
         ground_paths = _share_static_ground(self.sim.stage, converter.usd_path, self.env_prim_paths)
         if render_mode != "none":
             # MJCF scenes do not necessarily carry a renderer light.  This is
@@ -470,6 +472,27 @@ class _WorkerContext:
         self.native_body_for_contract = self._build_permutation(
             self.native_body_names, self.contract_body_names, "body"
         )
+        # PhysX's articulation material slots are grouped in native link order.
+        # Obtain each link's shape count from native views; never infer shape
+        # order from MJCF geom traversal or mesh decomposition.
+        import omni.physics.tensors as physics_tensors
+
+        material_view = physics_tensors.create_simulation_view("torch")
+        material_view.set_subspace_roots("/")
+        shape_counts = [
+            material_view.create_rigid_body_view(path).max_shapes
+            for path in self.robot.root_physx_view.link_paths[0]
+        ]
+        body_paths = [path for paths in self.robot.root_physx_view.link_paths for path in paths]
+        self.dr_body_view = material_view.create_rigid_body_view(body_paths)
+        native_body_paths = self.dr_body_view.prim_paths
+        if len(native_body_paths) != len(body_paths) or set(native_body_paths) != set(body_paths):
+            raise RuntimeError("PhysX rigid body view does not cover the articulation links")
+        native_body_index = {path: i for i, path in enumerate(native_body_paths)}
+        self.dr_body_indices = np.array(
+            [native_body_index[path] for path in body_paths], dtype=np.int64
+        ).reshape(self.num_envs, self.num_bodies)
+        self.dr = dr_module.NativeDR(self, payload.get("dr_geoms", []), shape_counts)
 
         keyframe_qpos = payload.get("keyframe_qpos")
         if keyframe_qpos is not None:
@@ -494,6 +517,7 @@ class _WorkerContext:
             "usd_path": str(converter.usd_path),
             "env_origins": self.env_origins.tolist(),
             "collision_filtering_applied": self.collision_filtering_applied,
+            "dr": self.dr.metadata(),
         }
 
     def _physics_scene_path(self) -> str:
@@ -681,6 +705,7 @@ class _WorkerContext:
             raise ValueError(f"reset qpos has shape {qpos.shape}; expected {expected_qpos}")
         if qvel.shape != expected_qvel:
             raise ValueError(f"reset qvel has shape {qvel.shape}; expected {expected_qvel}")
+        self.dr.apply(env_ids_np, payload.get("randomization", {}))
         env_ids = self.torch.as_tensor(env_ids_np, dtype=self.torch.long, device=self.device)
         root_pose_np = qpos[:, :7].copy()
         root_pose_np[:, :3] += self.env_origins[env_ids_np]
@@ -693,7 +718,14 @@ class _WorkerContext:
         native_pos[:, self.native_joint_for_contract] = qpos[:, 7 : 7 + self.num_dof]
         native_vel[:, self.native_joint_for_contract] = qvel[:, 6 : 6 + self.num_dof]
         self.robot.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-        self.robot.write_root_link_velocity_to_sim(
+        # COM DR changes the conversion offset immediately, while IsaacLab's
+        # cached body_com_pos_b may still belong to the preceding timestamp.
+        # Read the native offset here and write COM velocity explicitly.
+        com = _tensor_numpy(self.robot.root_physx_view.get_coms())[env_ids_np, 0, :3]
+        root_velocity_np[:, :3] += np.cross(
+            root_velocity_np[:, 3:], _quat_rotate_wxyz(qpos[:, 3:7], com)
+        )
+        self.robot.write_root_com_velocity_to_sim(
             _to_tensor(self.torch, root_velocity_np, self.device), env_ids=env_ids
         )
         self.robot.write_joint_state_to_sim(
@@ -711,6 +743,39 @@ class _WorkerContext:
                 "set_state_host_cache_refresh_ms": (time.perf_counter() - t0) * 1000.0,
             }
         }
+
+    def velocity_delta(self, payload: dict[str, Any]) -> dict:
+        """Change only floating-root world velocity, never reset articulation state."""
+        rows = np.asarray(payload["env_ids"], dtype=np.int64)
+        delta = np.asarray(payload["delta"], dtype=np.float32)
+        if (
+            rows.ndim != 1
+            or np.unique(rows).size != rows.size
+            or np.any(rows < 0)
+            or np.any(rows >= self.num_envs)
+            or delta.shape != (len(rows), 3)
+            or not np.isfinite(delta).all()
+        ):
+            raise ValueError("invalid root velocity delta")
+        view = self.robot.root_physx_view
+        before = _tensor_numpy(view.get_root_velocities()).copy()
+        expected = before.copy()
+        expected[rows, :3] += delta
+        ids = self.torch.as_tensor(rows, dtype=self.torch.long, device=self.device)
+        # A linear COM velocity delta equals the link-origin velocity delta
+        # while angular velocity and the COM offset stay unchanged.
+        self.robot.write_root_com_velocity_to_sim(
+            _to_tensor(self.torch, expected[rows], self.device), env_ids=ids
+        )
+        actual = _tensor_numpy(view.get_root_velocities())
+        if not np.allclose(actual, expected, rtol=1e-6, atol=1e-6):
+            raise RuntimeError("native root velocity delta readback/isolation failure")
+        self.robot.update(0.0)
+        # ArticulationData may retain body caches at the same timestamp. A
+        # uniform root translation-velocity delta applies to all link origins.
+        self.slots["root_state"][rows, 7:10] += delta
+        self.slots["body_state"][rows, :, 7:10] += delta[:, None, :]
+        return {}
 
     def get_meta(self) -> dict[str, Any]:
         return {
@@ -903,6 +968,10 @@ def _dispatch(ctx: _WorkerContext, protocol: Any, cmd: str, payload: Any) -> tup
         return protocol.CMD_READY, ctx.step(payload)
     if cmd == protocol.CMD_SET_STATE:
         return protocol.CMD_READY, ctx.set_state(payload)
+    if cmd == protocol.CMD_GET_DR:
+        return protocol.CMD_META, ctx.dr.read()
+    if cmd == protocol.CMD_VELOCITY_DELTA:
+        return protocol.CMD_READY, ctx.velocity_delta(payload)
     if cmd == protocol.CMD_REFRESH:
         ctx.refresh_state_slots()
         return protocol.CMD_READY, None

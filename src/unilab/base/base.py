@@ -81,6 +81,10 @@ class EnvCfg:
     # backend defaults (device 0, generous handshake/step timeout).
     isaacgym_device_id: Optional[int] = None
     isaacgym_worker_timeout_s: Optional[float] = None
+    # Explicit execution choices; None preserves the device-dependent defaults.
+    # Preview 4 runtime COM DR requires CPU PhysX and CPU tensors.
+    isaacgym_use_gpu_pipeline: Optional[bool] = None
+    isaacgym_use_gpu_physx: Optional[bool] = None
     # ``genesis`` owns one process-wide GPU session.  The explicit device id
     # must be selected before ``gs.init`` so each data-parallel rank gets its
     # own simulator device; ``None`` keeps Genesis' current/default device.
@@ -214,6 +218,8 @@ class EnvCfg:
         for name, value in (
             ("motrix_disable_self_collision", self.motrix_disable_self_collision),
             ("genesis_enable_self_collision", self.genesis_enable_self_collision),
+            ("isaacgym_use_gpu_pipeline", self.isaacgym_use_gpu_pipeline),
+            ("isaacgym_use_gpu_physx", self.isaacgym_use_gpu_physx),
         ):
             if value is not None and not isinstance(value, bool):
                 raise ValueError(f"{name} must be bool or None, got {value!r}")

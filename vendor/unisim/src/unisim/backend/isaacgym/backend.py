@@ -41,6 +41,38 @@ class IsaacGymBackend(MjcfSubprocessBackend):
     _WORKER_ERROR_CLS = IsaacGymWorkerError
     _MODEL_INFO_CLS = IsaacGymModelInfo
 
+    def __init__(
+        self,
+        scene: Any,
+        num_envs: int,
+        sim_dt: float,
+        *,
+        isaacgym_use_gpu_pipeline: bool | None = None,
+        isaacgym_use_gpu_physx: bool | None = None,
+        **kwargs: Any,
+    ) -> None:
+        for name, value in (
+            ("isaacgym_use_gpu_pipeline", isaacgym_use_gpu_pipeline),
+            ("isaacgym_use_gpu_physx", isaacgym_use_gpu_physx),
+        ):
+            if value is not None and not isinstance(value, bool):
+                raise TypeError(f"{name} must be bool or None")
+        if isaacgym_use_gpu_pipeline is True and isaacgym_use_gpu_physx is False:
+            raise ValueError("IsaacGym CPU PhysX requires the CPU tensor pipeline")
+        self._use_gpu_pipeline_override = isaacgym_use_gpu_pipeline
+        self._use_gpu_physx_override = isaacgym_use_gpu_physx
+        super().__init__(scene, num_envs, sim_dt, **kwargs)
+
+    def _worker_init_payload(self) -> dict[str, Any]:
+        return {
+            name: value
+            for name, value in (
+                ("use_gpu_pipeline", self._use_gpu_pipeline_override),
+                ("use_gpu_physx", self._use_gpu_physx_override),
+            )
+            if value is not None
+        }
+
     def _worker_entrypoint(self) -> Path:
         return _WORKER_PATH
 

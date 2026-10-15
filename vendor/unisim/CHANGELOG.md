@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Add opt-in motion-task parameter randomization through existing reset payloads
+  and interval plans. Genesis supports COM offsets, validated sliding-friction
+  ratios and free-root world velocity increments; Motrix gains non-resetting
+  velocity increments. Isaac workers carry reset properties and velocity plans
+  through IPC, with native property readback and fail-closed capability checks.
+  See `docs/motion-dr.md` for the restricted friction mappings and validation scope.
+- Add `isaacgym_use_gpu_pipeline` and `isaacgym_use_gpu_physx`; `None` preserves
+  each historical default. Runtime COM randomization requires CPU PhysX with
+  CPU tensors. GPU PhysX with CPU tensors is also rejected for COM because native
+  checks reveal a first-step joint-anchor displacement after a runtime write.
+  CPU PhysX can retain the caller's CUDA device binding; its tensor pipeline
+  must be CPU. Existing tasks keep their original default execution path.
+- Apply IsaacSim COM changes only to changed bodies through the public rigid-body
+  view, preserving exact inertia and principal-axis orientation readback. This
+  avoids normalizing unrelated link quaternions with an articulation-wide write.
+- Report detailed native friction mismatches for Gym's six-decimal material
+  cache collisions without relaxing readback checks or quantizing backend
+  requests. Document the cache precision and explicit task-level sampling grid.
+
 - Share imported static horizontal collision planes across IsaacSim clones,
   retaining their composed transforms and materials. Remove importer-only ground
   articulations and keep playback's decorative grid non-colliding. This avoids

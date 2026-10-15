@@ -35,8 +35,12 @@ from unisim.backend.base import (
 )
 from unisim.dr.types import (
     INTERVAL_TERM_BODY_FORCE,
+    INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA,
+    RESET_TERM_BASE_COM,
     RESET_TERM_BASE_MASS,
+    RESET_TERM_BODY_IPOS,
     RESET_TERM_BODY_MASS,
+    RESET_TERM_GEOM_FRICTION,
     RESET_TERM_KD,
     RESET_TERM_KP,
     DomainRandomizationCapabilities,
@@ -71,7 +75,8 @@ class GenesisBackend(SimBackend):
     Construction performs dependency loading, the MJCF cold-path scan, the
     process-wide ``gs.init`` (once), and scene/entity/sensor creation;
     ``materialize()`` builds the batched solver state and binds all runtime
-    caches.  Terrain, geom-name contracts, and site Jacobians fail closed.
+    caches. Terrain and site Jacobians fail closed; collision geom names
+    resolve through the imported MJCF metadata with complete mapping checks.
     Native interactive/offscreen rendering attaches lazily post-build (see
     the play contract section).  Call ``close()`` to end the process-wide
     Genesis session; re-initialization afterwards fails closed by design.
@@ -515,6 +520,110 @@ class GenesisBackend(SimBackend):
             np.asarray([geom.conaffinity for geom in self._entity.geoms], dtype=np.int32),
         )
 
+    def _bind_geom_metadata(self) -> None:
+        """Resolve collision names once; never broaden a named geom to its link."""
+        if hasattr(self, "_geom_native_ids"):
+            return
+        metadata = self._metadata
+        source_ids = []
+        native_ids = []
+        effective = []
+        collision_ids = np.flatnonzero(metadata.geom_collision)
+        for geom in self._entity.geoms:
+            # Genesis reuses mesh objects across mirrored shapes, including their
+            # metadata['name']. Match actual owner/local geometry, never that name.
+            candidates = [
+                int(i)
+                for i in collision_ids
+                if metadata.body_names[int(metadata.geom_body_ids[i])] == str(geom.link.name)
+                and self._geom_shape_matches(geom, int(i))
+            ]
+            if len(candidates) != 1:
+                raise RuntimeError(
+                    "Genesis collision identity mismatch or ambiguity: "
+                    f"native geom {geom.idx} on {geom.link.name!r} has source matches {candidates}"
+                )
+            source = candidates[0]
+            name = metadata.geom_names[source]
+            if not name:
+                raise NotImplementedError("Genesis geom DR requires named MJCF collision geoms")
+            values = np.array(
+                [geom.friction, geom.friction_torsional, geom.friction_rolling], np.float32
+            )
+            expected = metadata.geom_friction[source].copy()
+            if metadata.geom_condim[source] < 4:
+                expected[1] = 0.0
+            if metadata.geom_condim[source] < 6:
+                expected[2] = 0.0
+            if not np.allclose(values, expected, rtol=0, atol=1e-6):
+                raise RuntimeError(f"Genesis imported friction mismatch for geom {name!r}")
+            source_ids.append(source)
+            native_ids.append(int(geom.idx))
+            effective.append(values)
+        expected_sources = np.flatnonzero(metadata.geom_collision)
+        if sorted(source_ids) != expected_sources.tolist() or len(set(native_ids)) != len(
+            native_ids
+        ):
+            raise RuntimeError("Genesis collision geometry mapping is incomplete or ambiguous")
+        self._geom_native_ids = np.asarray(native_ids, np.int32)
+        self._geom_source_ids = np.asarray(source_ids, np.int32)
+        self._geom_names = tuple(metadata.geom_names[i] for i in source_ids)
+        self._geom_ids = {name: i for i, name in enumerate(self._geom_names)}
+        self._geom_effective_friction = np.asarray(effective, np.float32).reshape(-1, 3)
+        self._geom_default_friction = metadata.geom_friction[self._geom_source_ids].copy()
+
+    def _geom_shape_matches(self, geom: Any, source: int) -> bool:
+        """Cold-path primitive identity; unsupported or ambiguous imports fail closed."""
+        metadata = self._metadata
+        kind = metadata.geom_types[source]
+        if geom.type.name != kind:
+            return False
+        size = metadata.geom_size[source]
+        if kind == "PLANE":
+            data = np.array([0, 0, 1], np.float32)
+        elif kind == "SPHERE":
+            data = size[:1]
+        elif kind == "CAPSULE":
+            data = size[:2] * [1, 2]
+        else:
+            return False
+        native_data = np.asarray(geom.data)
+        return (
+            native_data.ndim == 1
+            and native_data.size >= data.size
+            and np.allclose(native_data[: data.size], data, rtol=0, atol=1e-6)
+            and np.all(native_data[data.size :] == 0)
+            and np.allclose(geom.init_pos, metadata.geom_pos[source], rtol=0, atol=1e-6)
+            and (
+                np.allclose(geom.init_quat, metadata.geom_quat[source], rtol=0, atol=1e-6)
+                or np.allclose(geom.init_quat, -metadata.geom_quat[source], rtol=0, atol=1e-6)
+            )
+        )
+
+    def get_geom_names(self) -> tuple[str, ...]:
+        self._bind_geom_metadata()
+        return self._geom_names
+
+    def get_geom_id(self, name: str) -> int:
+        self._bind_geom_metadata()
+        try:
+            return self._geom_ids[name]
+        except KeyError as exc:
+            raise ValueError(f"Collision geom {name!r} not found in genesis model") from exc
+
+    def get_geom_body_ids(self) -> np.ndarray:
+        self._bind_geom_metadata()
+        return self._metadata.geom_body_ids[self._geom_source_ids].copy()
+
+    def get_geom_size(self, name: str) -> np.ndarray:
+        index = self.get_geom_id(name)
+        return self._metadata.geom_size[self._geom_source_ids[index]].copy()
+
+    def get_geom_friction(self) -> np.ndarray:
+        """MJCF [slide, spin, roll] defaults; inactive condim columns stay inert."""
+        self._bind_geom_metadata()
+        return self._geom_default_friction.copy()
+
     def get_gravity(self) -> np.ndarray:
         return self._metadata.gravity.copy()
 
@@ -684,6 +793,14 @@ class GenesisBackend(SimBackend):
         outer_t0 = time.perf_counter()
         envs_idx = rows.tolist()
         t0 = time.perf_counter()
+        # COM/mass writes must precede set_qpos's forward-kinematics barrier.
+        # Genesis set_COM_shift does not invalidate its cached forward position;
+        # applying it afterwards leaves the first physics step using the old COM.
+        if randomization is not None and not randomization.is_empty():
+            self._apply_reset_randomization(randomization, rows)
+        timing["set_state_reset_rand_ms"] = (time.perf_counter() - t0) * 1000.0
+
+        t0 = time.perf_counter()
         # set_qpos runs forward kinematics for the touched envs, so positions
         # are immediately readable afterwards (REPORT §5.6).
         self._entity.set_qpos(self._to_device(qpos_array), envs_idx=envs_idx, zero_velocity=False)
@@ -691,14 +808,13 @@ class GenesisBackend(SimBackend):
         timing["set_state_reset_upload_ms"] = (time.perf_counter() - t0) * 1000.0
 
         t0 = time.perf_counter()
-        if randomization is not None and not randomization.is_empty():
-            self._apply_reset_randomization(randomization, rows)
         self._refresh_host_cache()
         self._time_cache[rows] = 0.0
         timing["set_state_host_cache_refresh_ms"] = (time.perf_counter() - t0) * 1000.0
 
         measured_ms = (
             timing["set_state_reset_upload_ms"]
+            + timing["set_state_reset_rand_ms"]
             + timing["set_state_reset_forward_ms"]
             + timing["set_state_host_cache_refresh_ms"]
         )
@@ -711,31 +827,48 @@ class GenesisBackend(SimBackend):
     # ------------------------------------------------------------------ #
 
     def get_dr_capabilities(self) -> DomainRandomizationCapabilities:
-        """Declare only the per-env round-trip-measured DR items (REPORT §5.7).
-
-        Measured: link inertial mass and dof kp/kv (require the materialize-
-        time batch build flags), plus the solver-level external force API
-        (call-verified; physical effect is a REPORT §8 follow-up).  Measured-
-        but-unmappable items stay undeclared: frictionloss/damping/armature
-        have no SimBackend reset term, and geom friction only has a per-env
-        *ratio* API, so absolute geom_friction randomization is unsupported.
-        """
+        """Supported DR; geom writes require sliding-only native contacts."""
         return DomainRandomizationCapabilities(
             supported_reset_terms=frozenset(
-                {RESET_TERM_BODY_MASS, RESET_TERM_BASE_MASS, RESET_TERM_KP, RESET_TERM_KD}
+                {
+                    RESET_TERM_BODY_MASS,
+                    RESET_TERM_BASE_MASS,
+                    RESET_TERM_KP,
+                    RESET_TERM_KD,
+                    RESET_TERM_BODY_IPOS,
+                    RESET_TERM_BASE_COM,
+                    RESET_TERM_GEOM_FRICTION,
+                }
             ),
             supports_interval_body_force=True,
-            supported_interval_terms=frozenset({INTERVAL_TERM_BODY_FORCE}),
+            supports_interval_body_velocity_delta=True,
+            supported_interval_terms=frozenset(
+                {INTERVAL_TERM_BODY_FORCE, INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA}
+            ),
         )
+
+    def get_reset_term_default(self, term: str) -> np.ndarray:
+        if term in (RESET_TERM_BASE_MASS, RESET_TERM_BASE_COM):
+            value = np.zeros(() if term == RESET_TERM_BASE_MASS else (3,))
+        elif term == RESET_TERM_BODY_MASS:
+            value = self.get_body_mass()
+        elif term == RESET_TERM_BODY_IPOS:
+            value = self.get_body_ipos()
+        elif term == RESET_TERM_GEOM_FRICTION:
+            value = self.get_geom_friction()
+        elif term in (RESET_TERM_KP, RESET_TERM_KD):
+            value = self.get_actuator_gains()[term == RESET_TERM_KD]
+        else:
+            return super().get_reset_term_default(term)
+        result = np.array(value, dtype=np.float64, copy=True)
+        result.setflags(write=False)
+        return result
 
     _UNSUPPORTED_RESET_TERMS = (
         "gravity",
         "body_iquat",
         "body_inertia",
-        "body_ipos",
-        "base_com_offset",
         "dof_armature",
-        "geom_friction",
     )
 
     def _apply_reset_randomization(
@@ -749,10 +882,32 @@ class GenesisBackend(SimBackend):
         if unsupported:
             raise NotImplementedError(
                 "genesis backend does not support reset domain randomization terms: "
-                f"{', '.join(sorted(unsupported))} (REPORT #1372 §5.7 declares only the "
-                "measured items)."
+                f"{', '.join(sorted(unsupported))}"
             )
         envs_idx = rows.tolist()
+        # Validate the constrained friction conversion before any native DR write.
+        friction_ratio = (
+            None
+            if randomization.geom_friction is None
+            else self._sliding_friction_ratio(randomization.geom_friction, rows.size)
+        )
+        body_ipos = randomization.body_ipos
+        if body_ipos is not None:
+            body_ipos = self._reset_array(
+                body_ipos, "body_ipos", (rows.size, self._metadata.nbody, 3)
+            )
+        if randomization.base_com_offset is not None:
+            if self._base_link_idx is None:
+                raise ValueError("genesis base_com_offset requires base_name")
+            if body_ipos is None:
+                body_ipos = np.broadcast_to(
+                    self._metadata.body_ipos, (rows.size, self._metadata.nbody, 3)
+                ).copy()
+            else:
+                body_ipos = body_ipos.copy()
+            body_ipos[:, self._base_link_idx] += self._reset_array(
+                randomization.base_com_offset, "base_com_offset", (rows.size, 3)
+            )
         body_mass = randomization.body_mass
         if randomization.base_mass_delta is not None:
             if self._base_link_idx is None:
@@ -778,6 +933,16 @@ class GenesisBackend(SimBackend):
             if mass.shape != expected:
                 raise ValueError(f"body_mass must have shape {expected}, got {mass.shape}")
             self._entity.set_links_inertial_mass(self._to_device(mass), envs_idx=envs_idx)
+        if body_ipos is not None:
+            self._entity.set_COM_shift(
+                self._to_device(body_ipos - self._metadata.body_ipos), envs_idx=envs_idx
+            )
+        if friction_ratio is not None:
+            self._scene.sim.rigid_solver.set_geoms_friction_ratio(
+                self._to_device(friction_ratio),
+                geoms_idx=self._geom_native_ids.tolist(),
+                envs_idx=envs_idx,
+            )
         for value, name, setter in (
             (randomization.kp, "kp", self._entity.set_dofs_kp),
             (randomization.kd, "kd", self._entity.set_dofs_kv),
@@ -794,6 +959,37 @@ class GenesisBackend(SimBackend):
                 envs_idx=envs_idx,
             )
 
+    @staticmethod
+    def _reset_array(value: np.ndarray, name: str, shape: tuple[int, ...]) -> np.ndarray:
+        value = np.asarray(value, np.float32)
+        if value.shape != shape or not np.all(np.isfinite(value)):
+            raise ValueError(f"{name} must be finite and have shape {shape}, got {value.shape}")
+        return value
+
+    def _sliding_friction_ratio(self, value: np.ndarray, n: int) -> np.ndarray:
+        self._bind_geom_metadata()
+        default = self._geom_default_friction
+        value = self._reset_array(value, "geom_friction", (n, len(default), 3))
+        if np.any(value < 0):
+            raise ValueError("geom_friction must be non-negative")
+        if not np.array_equal(
+            value[..., 1:], np.broadcast_to(default[:, 1:], value[..., 1:].shape)
+        ):
+            raise NotImplementedError("Genesis geom DR supports sliding friction only")
+        slide = self._geom_effective_friction[:, 0]
+        changed = np.any(value[..., 0] != default[:, 0], axis=0)
+        safe = (slide > 0) & np.all(self._geom_effective_friction[:, 1:] == 0, axis=1)
+        safe &= self._metadata.geom_condim[self._geom_source_ids] >= 3
+        if np.any(changed & ~safe):
+            names = [self._geom_names[i] for i in np.flatnonzero(changed & ~safe)]
+            raise NotImplementedError(
+                "Genesis sliding DR cannot preserve active torsional/rolling friction or "
+                f"change a zero/condim-1 baseline: {names}"
+            )
+        ratio = np.ones((n, len(default)), np.float32)
+        np.divide(value[..., 0], slide, out=ratio, where=slide > 0)
+        return ratio
+
     _interval_term_handler_cache: dict[str, Callable[[IntervalTermOp], None]] | None = None
 
     def apply_interval_randomization(self, plan: IntervalRandomizationPlan) -> None:
@@ -801,14 +997,31 @@ class GenesisBackend(SimBackend):
         super().apply_interval_randomization(plan)
 
     def _interval_term_handlers(self) -> dict[str, Callable[[IntervalTermOp], None]]:
-        # Built lazily once; only body force has a handler.  Push, torque and
-        # velocity terms fail closed in the base dispatch (angular velocity
-        # was previously silently dropped).
+        # Angular kicks and non-root linear kicks remain unsupported.
         if self._interval_term_handler_cache is None:
             self._interval_term_handler_cache = {
                 INTERVAL_TERM_BODY_FORCE: lambda op: self.apply_body_force(op.body_ids, op.payload),
+                INTERVAL_TERM_BODY_LINEAR_VELOCITY_DELTA: self._apply_linear_velocity_delta,
             }
         return self._interval_term_handler_cache
+
+    def _apply_linear_velocity_delta(self, op: IntervalTermOp) -> None:
+        ids = np.asarray(op.body_ids, np.int32).reshape(-1)
+        if self._root_qvel_dim != 6 or ids.tolist() != [self._base_link_idx]:
+            raise NotImplementedError("Genesis linear velocity delta requires the free base body")
+        delta = self._reset_array(op.payload, "body_linear_velocity_delta", (self._num_envs, 1, 3))
+        rows = np.flatnonzero(np.any(delta[:, 0] != 0, axis=1))
+        if rows.size == 0:
+            return
+        dofs = [0, 1, 2]
+        velocity = self._entity.get_dofs_velocity(dofs_idx_local=dofs, envs_idx=rows.tolist())
+        self._entity.set_dofs_velocity(
+            velocity + self._to_device(delta[rows, 0]),
+            dofs_idx_local=dofs,
+            envs_idx=rows.tolist(),
+        )
+        # Native setter refreshes forward velocity kinematics without a reset or step.
+        self._refresh_host_cache()
 
     def apply_body_force(
         self,
@@ -949,9 +1162,7 @@ class GenesisBackend(SimBackend):
             # attach through its documented internals (cold render path only).
             visualizer._viewer = viewer
             visualizer.viewer_lock = viewer.lock
-            pos, lookat = playback.camera_pose_from_kwargs(
-                self._camera_cfg, self._camera_lookat()
-            )
+            pos, lookat = playback.camera_pose_from_kwargs(self._camera_cfg, self._camera_lookat())
             # #1396: the viewer's pos/lookat branch reuses its polluted
             # default _camera_up; pass the full Z-up pose matrix instead.
             viewer.set_camera_pose(pose=playback.camera_pose_matrix_z_up(pos, lookat))
@@ -959,9 +1170,7 @@ class GenesisBackend(SimBackend):
                 viewer.follow_entity(self._entity)
             self._viewer = viewer
         if capture:
-            pos, lookat = playback.camera_pose_from_kwargs(
-                self._camera_cfg, self._camera_lookat()
-            )
+            pos, lookat = playback.camera_pose_from_kwargs(self._camera_cfg, self._camera_lookat())
             camera = visualizer.add_camera(
                 res=(int(width), int(height)),
                 pos=tuple(pos),

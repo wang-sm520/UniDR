@@ -105,6 +105,15 @@ class GenesisModelMetadata:
     gravity: np.ndarray
     body_mass: np.ndarray
     body_ipos: np.ndarray
+    geom_names: tuple[str, ...]
+    geom_body_ids: np.ndarray
+    geom_friction: np.ndarray
+    geom_condim: np.ndarray
+    geom_size: np.ndarray
+    geom_collision: np.ndarray
+    geom_types: tuple[str, ...]
+    geom_pos: np.ndarray
+    geom_quat: np.ndarray
     sensor_plans: tuple[GenesisSensorPlan, ...]
 
 
@@ -560,5 +569,19 @@ def scan_genesis_model_metadata(mujoco: Any, scene: SceneCfg) -> GenesisModelMet
         gravity=np.asarray(model.opt.gravity, dtype=np.float32).copy(),
         body_mass=np.asarray(model.body_mass, dtype=np.float32).copy(),
         body_ipos=np.asarray(model.body_ipos, dtype=np.float32).copy(),
+        geom_names=tuple(
+            str(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, i) or "")
+            for i in range(int(model.ngeom))
+        ),
+        geom_body_ids=np.asarray(model.geom_bodyid, dtype=np.int32).copy(),
+        geom_friction=np.asarray(model.geom_friction, dtype=np.float32).copy(),
+        geom_condim=np.asarray(model.geom_condim, dtype=np.int32).copy(),
+        geom_size=np.asarray(model.geom_size, dtype=np.float32).copy(),
+        geom_collision=(np.asarray(model.geom_contype) | np.asarray(model.geom_conaffinity)) != 0,
+        geom_types=tuple(
+            mujoco.mjtGeom(int(kind)).name.removeprefix("mjGEOM_") for kind in model.geom_type
+        ),
+        geom_pos=np.asarray(model.geom_pos, dtype=np.float32).copy(),
+        geom_quat=np.asarray(model.geom_quat, dtype=np.float32).copy(),
         sensor_plans=_scan_sensor_plans(mujoco, model),
     )

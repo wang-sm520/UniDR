@@ -1,0 +1,56 @@
+# @package _global_
+# Opt-in deployment observation contract and native MuJoCo parameter DR.
+defaults:
+  - /task/g1_motion_tracking_deploy/mujoco
+  - _self_
+
+algo:
+  num_envs: 1024
+  max_iterations: 10000
+  num_steps_per_env: 24
+  save_interval: 500
+  empirical_normalization: true
+  obs_groups:
+    critic: [critic]
+
+training:
+  no_play: true
+  sim2sim_strict: true
+
+env:
+  motrix_disable_self_collision: true
+  genesis_enable_self_collision: false
+  events:
+    foot_friction:
+      params:
+        # Gym's six-decimal material cache aliases nearby continuous samples.
+        # All four sources draw uniformly from the same 0.0001-spaced grid.
+        num_buckets: 9001
+  scene:
+    entities:
+      robot:
+        # Include all foot contacts; the native owner omits the eight spheres.
+        # One sampled sliding coefficient covers both feet in each environment.
+        geom_names:
+          - left_foot1_collision
+          - left_foot2_collision
+          - left_foot3_collision
+          - left_foot4_collision
+          - left_foot5_collision
+          - left_foot6_collision
+          - left_foot7_collision
+          - right_foot1_collision
+          - right_foot2_collision
+          - right_foot3_collision
+          - right_foot4_collision
+          - right_foot5_collision
+          - right_foot6_collision
+          - right_foot7_collision
+          - left_foot_contact_0_geom
+          - left_foot_contact_1_geom
+          - left_foot_contact_2_geom
+          - left_foot_contact_3_geom
+          - right_foot_contact_0_geom
+          - right_foot_contact_1_geom
+          - right_foot_contact_2_geom
+          - right_foot_contact_3_geom

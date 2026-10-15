@@ -59,6 +59,8 @@ def create_backend(
     drake_nthread = kwargs.pop("drake_nthread", None)
     isaacgym_device_id = kwargs.pop("isaacgym_device_id", None)
     isaacgym_worker_timeout_s = kwargs.pop("isaacgym_worker_timeout_s", None)
+    isaacgym_use_gpu_pipeline = kwargs.pop("isaacgym_use_gpu_pipeline", None)
+    isaacgym_use_gpu_physx = kwargs.pop("isaacgym_use_gpu_physx", None)
     genesis_integrator = kwargs.pop("genesis_integrator", None)
     genesis_constraint_solver = kwargs.pop("genesis_constraint_solver", None)
     genesis_friction_cone = kwargs.pop("genesis_friction_cone", None)
@@ -241,6 +243,10 @@ def create_backend(
             kwargs["device_id"] = isaacgym_device_id
         if isaacgym_worker_timeout_s is not None:
             kwargs["worker_timeout_s"] = isaacgym_worker_timeout_s
+        if isaacgym_use_gpu_pipeline is not None:
+            kwargs["isaacgym_use_gpu_pipeline"] = isaacgym_use_gpu_pipeline
+        if isaacgym_use_gpu_physx is not None:
+            kwargs["isaacgym_use_gpu_physx"] = isaacgym_use_gpu_physx
         return IsaacGymBackend(scene, num_envs, sim_dt, **kwargs)
     if backend_type == "isaacsim":
         if scene is None and "runtime" not in kwargs and "worker_command" not in kwargs:
