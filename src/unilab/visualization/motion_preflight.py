@@ -1,4 +1,4 @@
-"""Audit the fixed deployment dance policy before constructing a simulator."""
+"""Audit either fixed four-source dance policy before constructing a simulator."""
 
 from __future__ import annotations
 
@@ -20,21 +20,25 @@ from unilab.utils.sim2sim import resolve_sim2sim_config
 from unilab.visualization.unidr_holdout import SOURCE_ORDER, HoldoutPlan, _validate_adam
 
 ITERATIONS, ENVS_PER_SOURCE = 10000, 1024
-ACTOR_DIM, CRITIC_DIM, ACTION_DIM = 154, 286, 29
+CRITIC_DIM, ACTION_DIM = 286, 29
+TASK_CONTRACTS = {
+    "G1MotionTracking": (160, 1.0 / 150.0),
+    "G1MotionTrackingDeploy": (154, 0.005),
+}
 TRANSITIONS, OPTIMIZER_STEPS = 983040000, 200000
 MOTION = "motions/g1/dance1_subject2_part.npz"
 
 
-def _validate_models(cfg: DictConfig, saved: dict) -> MLPModel:
-    """Load both saved networks at the deployment dimensions, without an env."""
+def _validate_models(cfg: DictConfig, saved: dict, actor_dim: int) -> MLPModel:
+    """Load both saved networks at the selected task dimensions, without an env."""
     train = normalize_ppo_train_cfg(algo_config_dict(cfg))
     if train["obs_groups"]["actor"] != ["actor"] or train["obs_groups"]["critic"] != ["critic"]:
-        raise ValueError("Deployment evaluation requires the saved actor/critic groups")
-    shape = {"input": {"shape": [1, ACTOR_DIM]}, "output": {"shape": [1, ACTION_DIM]}}
+        raise ValueError("Dance evaluation requires the saved actor/critic groups")
+    shape = {"input": {"shape": [1, actor_dim]}, "output": {"shape": [1, ACTION_DIM]}}
     actor = _load_actor(cfg, saved, shape)
     options = train["critic"].copy()
     if options.pop("class_name") != "rsl_rl.models.MLPModel":
-        raise ValueError("Deployment evaluation requires the native MLP critic")
+        raise ValueError("Dance evaluation requires the native MLP critic")
     critic = MLPModel(
         TensorDict({"critic": torch.zeros(1, CRITIC_DIM)}, batch_size=[1]),
         train["obs_groups"],
@@ -72,7 +76,7 @@ def _validate_models(cfg: DictConfig, saved: dict) -> MLPModel:
 
 
 def preflight(checkpoint: Path, root: Path) -> tuple[HoldoutPlan, dict[str, Any]]:
-    """Return the frozen actor, unchanged DR behavior and a fresh full-run audit.
+    """Return the frozen actor, saved task behavior and a fresh full-run audit.
 
     Nominal physics, deterministic initialization and hold-last continuation are
     explicit evaluation overrides applied by the caller *after* this validation.
@@ -85,9 +89,12 @@ def preflight(checkpoint: Path, root: Path) -> tuple[HoldoutPlan, dict[str, Any]
     # Checks the original contract snapshot, effective source behavior (including
     # DR geometry), normalized learner config, manifest digests and asset hashes.
     source, saved, assets = _load_training(checkpoint, root)
+    task_name = str(source.training.task_name)
+    if task_name not in TASK_CONTRACTS:
+        raise ValueError("Expected G1MotionTracking or G1MotionTrackingDeploy")
+    actor_dim, sim_dt = TASK_CONTRACTS[task_name]
     if (
-        source.training.task_name != "G1MotionTrackingDeploy"
-        or source.training.sim2sim_strict is not True
+        source.training.sim2sim_strict is not True
         or source.training.sim_backend != "mujoco"
         or source.algo.resume is not False
         or source.algo.resume_path is not None
@@ -98,13 +105,13 @@ def preflight(checkpoint: Path, root: Path) -> tuple[HoldoutPlan, dict[str, Any]
         or source.algo.empirical_normalization is not True
         or source.env.policy_observation_group != "actor"
         or source.env.critic_observation_group != "critic"
-        or source.env.sim_dt != 0.005
+        or source.env.sim_dt != sim_dt
         or source.env.ctrl_dt != 0.02
         or source.env.commands.motion.params.motion_file != MOTION
         or source.env.commands.motion.params.sampling_mode != "adaptive"
         or OmegaConf.select(source, "unidr.adaptive") is not None
     ):
-        raise ValueError("Expected the fresh 10000-update deployment dance training owner")
+        raise ValueError("Expected a fresh 10000-update four-source dance training owner")
     model_key = str(source.env.scene.model_file)
     motion_key = "src/unilab/assets/" + MOTION
     if not {model_key, motion_key} <= assets.keys():
@@ -157,7 +164,7 @@ def preflight(checkpoint: Path, root: Path) -> tuple[HoldoutPlan, dict[str, Any]
     target.training.device = "cpu"
     OmegaConf.update(target, "env.seed", 1, force_add=True)
     resolve_sim2sim_config(checkpoint.parent, target, algo_name="ppo", strict=True)
-    actor = _validate_models(target, saved)
+    actor = _validate_models(target, saved, actor_dim)
     with np.load(root / motion_key, allow_pickle=False) as motion:
         fps = np.asarray(motion["fps"]).reshape(-1)
         if fps.size != 1 or fps[0] != 50 or motion["joint_pos"].shape != (870, ACTION_DIM):
@@ -167,11 +174,14 @@ def preflight(checkpoint: Path, root: Path) -> tuple[HoldoutPlan, dict[str, Any]
     metadata = dict(
         **expected_counters,
         manifest_digest=sync["contract"]["manifest_digest"],
+        source_order=list(SOURCE_ORDER),
+        task_name=task_name,
         expected_iterations=ITERATIONS,
         planned_iterations=ITERATIONS,
-        actor_dim=ACTOR_DIM,
+        actor_dim=actor_dim,
         critic_dim=CRITIC_DIM,
         action_dim=ACTION_DIM,
+        sim_dt=sim_dt,
         reference_frames=870,
         reference_fps=50,
         reference_end_seconds=17.38,

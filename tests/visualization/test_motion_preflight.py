@@ -23,17 +23,18 @@ from unilab.visualization import motion_preflight as preflight
 ROOT = Path(__file__).parents[2]
 
 
-@pytest.fixture
-def artifact(tmp_path, monkeypatch):
+@pytest.fixture(params=["g1_motion_tracking", "g1_motion_tracking_deploy"])
+def artifact(request, tmp_path, monkeypatch):
     with initialize_config_dir(config_dir=str(ROOT / "src/unilab/conf/ppo"), version_base="1.3"):
-        cfg = compose("config", ["task=g1_motion_tracking_deploy/unidr_single_gpu"])
+        cfg = compose("config", [f"task={request.param}/unidr_single_gpu"])
+    actor_dim = 154 if request.param == "g1_motion_tracking_deploy" else 160
     cfg.algo.policy.actor_hidden_dims = [8]
     cfg.algo.policy.critic_hidden_dims = [8]
     algorithm = normalize_ppo_train_cfg(algo_config_dict(cfg))
     for key in ("resume", "resume_path", "load_run", "checkpoint", "max_iterations"):
         algorithm.pop(key, None)
     observations = TensorDict(
-        {"actor": torch.zeros(1, 154), "critic": torch.zeros(1, 286)}, batch_size=[1]
+        {"actor": torch.zeros(1, actor_dim), "critic": torch.zeros(1, 286)}, batch_size=[1]
     )
     models = []
     for name, width in (("actor", 29), ("critic", 1)):
@@ -89,7 +90,11 @@ def artifact(tmp_path, monkeypatch):
         dict(source=source.name, device=source.device, env=copy.deepcopy(env))
         for source in cfg.unidr.sources
     ]
-    sources[1]["env"].update(isaacgym_use_gpu_physx=False, isaacgym_use_gpu_pipeline=False)
+    if actor_dim == 154:
+        sources[1]["env"].update(isaacgym_use_gpu_physx=False, isaacgym_use_gpu_pipeline=False)
+    else:
+        for source in sources[:3]:
+            source["env"]["scene"]["entities"]["robot"]["geom_names"] = None
     manifest = dict(
         sources=sources,
         algorithm=algorithm,
@@ -147,7 +152,7 @@ def artifact(tmp_path, monkeypatch):
     return checkpoint, tmp_path, run, saved, manifest, audit, save, calls
 
 
-def test_frozen_154_actor_preserves_saved_dr_owner_and_uses_strict_resolver(artifact, monkeypatch):
+def test_frozen_actor_preserves_saved_owner_and_uses_strict_resolver(artifact, monkeypatch):
     checkpoint, root, run, _, _, _, _, calls = artifact
     before = (root / "run_config.json").read_bytes()
     resolve = preflight.resolve_sim2sim_config
@@ -162,17 +167,23 @@ def test_frozen_154_actor_preserves_saved_dr_owner_and_uses_strict_resolver(arti
     plan, audit = preflight.preflight(checkpoint, root)
     assert calls == [(root, 10000, 1024)] and resolved == [True]
     assert audit["audit_passed"] and plan.metadata["strict_preflight"]
-    assert plan.metadata["actor_dim"] == 154 and plan.metadata["critic_dim"] == 286
-    assert plan.config.training.task_name == "G1MotionTrackingDeploy"
+    task_name = run["config"]["training"]["task_name"]
+    actor_dim = 154 if task_name == "G1MotionTrackingDeploy" else 160
+    assert plan.metadata["actor_dim"] == actor_dim and plan.metadata["critic_dim"] == 286
+    assert plan.config.training.task_name == task_name
+    assert plan.metadata["task_name"] == task_name
+    assert plan.metadata["sim_dt"] == run["config"]["env"]["sim_dt"]
     assert plan.config.training.sim_backend == "mujoco"
     assert plan.config.training.device == "cpu"
-    assert OmegaConf.to_container(plan.config.env.events) == run["config"]["env"]["events"]
+    assert OmegaConf.to_container(plan.config.env).get("events") == run["config"]["env"].get(
+        "events"
+    )
     assert OmegaConf.to_container(plan.config.env.commands) == run["config"]["env"]["commands"]
     assert not plan.metadata["evaluation_overrides_applied"]
     assert not plan.actor.training and not any(p.requires_grad for p in plan.actor.parameters())
     state = {key: value.clone() for key, value in plan.actor.state_dict().items()}
     with torch.inference_mode():
-        actions = plan.actor(TensorDict({"actor": torch.zeros(1, 154)}, batch_size=[1]))
+        actions = plan.actor(TensorDict({"actor": torch.zeros(1, actor_dim)}, batch_size=[1]))
     assert actions.shape == (1, 29) and torch.isfinite(actions).all()
     assert all(torch.equal(value, plan.actor.state_dict()[key]) for key, value in state.items())
     assert (root / "run_config.json").read_bytes() == before
@@ -180,7 +191,7 @@ def test_frozen_154_actor_preserves_saved_dr_owner_and_uses_strict_resolver(arti
 
 @pytest.mark.parametrize("damage", ["geometry", "event", "reward", "algorithm", "digest", "asset"])
 def test_saved_behavior_and_assets_fail_closed_before_audit(artifact, damage):
-    checkpoint, root, _, _, manifest, _, save, calls = artifact
+    checkpoint, root, run, _, manifest, _, save, calls = artifact
     if damage == "geometry":
         manifest["sources"][0]["env"]["scene"]["entities"]["robot"]["geom_names"] = ["other"]
     elif damage == "event":
@@ -194,6 +205,12 @@ def test_saved_behavior_and_assets_fail_closed_before_audit(artifact, damage):
     else:
         (root / "src/unilab/assets" / preflight.MOTION).write_bytes(b"changed")
     save(resign=damage in {"geometry", "event", "reward", "algorithm"})
+    if damage == "geometry" and run["config"]["training"]["task_name"] == "G1MotionTracking":
+        # The historical owner has no geometry-dependent events, and its
+        # source backends deliberately use different geometry metadata.
+        plan, _ = preflight.preflight(checkpoint, root)
+        assert plan.metadata["actor_dim"] == 160
+        return
     with pytest.raises(ValueError):
         preflight.preflight(checkpoint, root)
     assert not calls
@@ -218,7 +235,7 @@ def test_saved_behavior_and_assets_fail_closed_before_audit(artifact, damage):
 def test_wrong_owner_budget_and_model_shapes_fail_closed(artifact, damage):
     checkpoint, root, run, saved, _, _, save, _ = artifact
     if damage == "task":
-        run["config"]["training"]["task_name"] = "G1MotionTracking"
+        run["config"]["training"]["task_name"] = "G1FlipTracking"
     elif damage == "resume":
         run["config"]["algo"]["resume"] = True
     elif damage == "strict":
@@ -239,6 +256,22 @@ def test_wrong_owner_budget_and_model_shapes_fail_closed(artifact, damage):
     else:
         saved["optimizer_state_dict"]["state"][0]["step"].sub_(1)
     save()
+    with pytest.raises((ValueError, RuntimeError)):
+        preflight.preflight(checkpoint, root)
+
+
+@pytest.mark.parametrize("change", ["wrong_timestep", "swapped_owner"])
+def test_owner_identity_cannot_change_timestep_or_reinterpret_policy_width(artifact, change):
+    checkpoint, root, run, _, manifest, _, save, _ = artifact
+    original = run["config"]["training"]["task_name"]
+    other = "G1MotionTracking" if original == "G1MotionTrackingDeploy" else "G1MotionTrackingDeploy"
+    other_dt = 1.0 / 150.0 if other == "G1MotionTracking" else 0.005
+    run["config"]["env"]["sim_dt"] = other_dt
+    for source in manifest["sources"]:
+        source["env"]["sim_dt"] = other_dt
+    if change == "swapped_owner":
+        run["config"]["training"]["task_name"] = other
+    save(resign=True)
     with pytest.raises((ValueError, RuntimeError)):
         preflight.preflight(checkpoint, root)
 

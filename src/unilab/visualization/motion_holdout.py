@@ -1,4 +1,4 @@
-"""One uninterrupted nominal MuJoCo dance and five seconds of policy control."""
+"""One uninterrupted native dance and five seconds of policy control."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from tensordict import TensorDict
 from unilab.base.config_adapter import BackendAdapter
 from unilab.base.env_factory import registry_env_factory
 from unilab.visualization.failure_tail import FailureTailTerminations
+from unilab.visualization.motion_native import NativeMotionReader, source_override
 from unilab.visualization.motion_preflight import preflight
 from unilab.visualization.playback_session import SnapshotPlaybackSession
 from unilab.visualization.single_reference import (
@@ -33,7 +34,7 @@ def _write(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
 
 
-def nominal_override(plan: HoldoutPlan, root: Path) -> dict:
+def nominal_override(plan: HoldoutPlan, root: Path, backend: str = "mujoco") -> dict:
     """Apply explicit playback overrides after training provenance validation."""
     cfg = OmegaConf.create(OmegaConf.to_container(plan.config, resolve=True))
     OmegaConf.update(cfg, "env.events", {}, merge=False)
@@ -44,7 +45,24 @@ def nominal_override(plan: HoldoutPlan, root: Path) -> dict:
     command.params.velocity_range = {}
     command.params.joint_position_range = [0.0, 0.0]
     command.params.joint_default_position_range = [0.0, 0.0]
-    override = BackendAdapter(cfg, root_dir=root, algo_name="ppo").build_task_env_cfg_override()
+    if backend == "mujoco":
+        override = BackendAdapter(cfg, root_dir=root, algo_name="ppo").build_task_env_cfg_override()
+    else:
+        override = source_override(plan, backend)
+        override["events"] = {}
+        override["commands"]["motion"]["_target_"] = command._target_
+        params = override["commands"]["motion"]["params"]
+        for name in (
+            "sampling_mode",
+            "pose_range",
+            "velocity_range",
+            "joint_position_range",
+            "joint_default_position_range",
+        ):
+            value = command.params[name]
+            params[name] = (
+                OmegaConf.to_container(value, resolve=True) if OmegaConf.is_config(value) else value
+            )
     override["scene"]["model_file"] = str(root / str(cfg.env.scene.model_file))
     override["commands"]["motion"]["params"]["motion_file"] = str(
         root / "src/unilab/assets" / str(cfg.env.commands.motion.params.motion_file)
@@ -100,25 +118,43 @@ def summarize(rows: list[dict]) -> dict:
     )
 
 
-def collect(plan: HoldoutPlan, root: Path) -> tuple[list[dict], np.ndarray, dict]:
-    override = nominal_override(plan, root)
+def collect(
+    plan: HoldoutPlan, root: Path, backend: str = "mujoco", *, output: Path | None = None
+) -> tuple[list[dict], np.ndarray, dict]:
+    override = nominal_override(plan, root, backend)
     total = MOTION_STEPS + HOLD_STEPS
     rows = []
-    with closing(registry_env_factory("G1MotionTrackingDeploy", "mujoco")(1, override)) as env:
-        if env.cfg.max_episode_steps != 500:
-            raise ValueError("This diagnostic relies on the native 10s timeout before clip end")
+    snapshots = []
+    with closing(
+        registry_env_factory(str(plan.config.training.task_name), backend)(1, override)
+    ) as env:
+        if env.cfg.max_episode_steps != 500 or not np.isclose(env.step_dt, 0.02, atol=1e-12):
+            raise ValueError("This diagnostic requires 50 Hz control and the native 10s timeout")
         continuation = FailureTailTerminations(env, total + 1)
         env.termination_manager = continuation
         env.set_autoreset(False)
         obs, _ = env.reset(seed=1)
-        if {k: v.shape for k, v in obs.items()} != {"obs": (1, 154), "critic": (1, 286)}:
-            raise ValueError("Expected deployment actor154/critic286 observations")
+        actor_dim = plan.metadata["actor_dim"]
+        if {k: v.shape for k, v in obs.items()} != {"obs": (1, actor_dim), "critic": (1, 286)}:
+            raise ValueError("Unexpected observations for this saved motion owner")
         motion = env.command_manager.get_term("motion")
         if int(motion.sampler.current_clip_end_frames[0]) != MOTION_STEPS:
             raise ValueError("Expected the original 870-frame dance")
         if int(motion.time_steps[0]) != 0 or env.action_space.shape != (29,):
             raise ValueError("Expected frame-zero reset and 29 actions")
-        session = SnapshotPlaybackSession(env, width=1280, height=720, num_processes=2)
+        session = (
+            SnapshotPlaybackSession(env, width=1280, height=720, num_processes=2)
+            if backend == "mujoco"
+            else None
+        )
+        reader = (
+            NativeMotionReader(
+                env.scene["robot"], list(plan.config.env.scene.entities.robot.joint_names)
+            )
+            if backend != "mujoco"
+            else None
+        )
+        initial = reader.read(0.0) if reader is not None else None
         with torch.inference_mode():
             for step in range(total):
                 frame = int(motion.time_steps[0])
@@ -135,8 +171,11 @@ def collect(plan: HoldoutPlan, root: Path) -> tuple[list[dict], np.ndarray, dict
                 if not np.isfinite(state.reward).all() or not all(
                     np.isfinite(v).all() for v in state.obs.values()
                 ):
-                    raise ValueError("Non-finite MuJoCo transition")
-                session.snapshot()
+                    raise ValueError(f"Non-finite {backend} transition")
+                if session is not None:
+                    session.snapshot()
+                elif reader is not None:
+                    snapshots.append(reader.read((step + 1) / FPS))
                 rows.append(
                     dict(
                         step=step,
@@ -155,19 +194,32 @@ def collect(plan: HoldoutPlan, root: Path) -> tuple[list[dict], np.ndarray, dict
                     )
                 )
                 obs = state.obs
-        states = np.stack(session.snapshots)
+        states = np.stack(session.snapshots if session is not None else snapshots)
+        if reader is not None and output is not None:
+            np.savez_compressed(
+                output / "native_states.npz",
+                initial_canonical=initial,
+                joint_names=np.array(reader.joint_names),
+                body_names=np.array(reader.body_names),
+                **{
+                    key: np.stack([sample[key] for sample in reader.samples])
+                    for key in reader.samples[0]
+                },
+            )
     if states.shape != (total, 1, 72) or not np.isfinite(states).all():
         raise ValueError("Incomplete or invalid physics recording")
     np.testing.assert_allclose(states[:, 0, 0], np.arange(1, total + 1) / FPS, atol=1e-7)
     return rows, states, override
 
 
-def evaluate(checkpoint: Path, output: Path, *, root: Path) -> dict:
+def evaluate(checkpoint: Path, output: Path, *, root: Path, backend: str = "mujoco") -> dict:
     plan, audit = preflight(checkpoint, root)
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     protocol = dict(
-        mode="one deterministic nominal MuJoCo full-clip diagnostic, seed=1",
+        mode=f"one deterministic nominal {backend} full-clip diagnostic, seed=1",
+        physics_backend=backend,
+        rendering="detached MuJoCo FK and rendering of recorded native root/joint states; no MuJoCo physics for native sources",
         motion_seconds=MOTION_STEPS / FPS,
         post_motion_seconds=HOLD_STEPS / FPS,
         disabled="env.events; initial pose/velocity/joint noise; joint-default bias",
@@ -180,8 +232,12 @@ def evaluate(checkpoint: Path, output: Path, *, root: Path) -> dict:
     )
     _write(output / "protocol.json", protocol)
     before = {k: v.clone() for k, v in plan.actor.state_dict().items()}
-    rows, states, override = collect(plan, root)
-    _write(output / "mujoco_env_override.json", override)
+    rows, states, override = collect(plan, root, backend, output=output)
+    _write(
+        output
+        / ("mujoco_env_override.json" if backend == "mujoco" else "native_env_override.json"),
+        override,
+    )
     model, paths = _render_models(root / str(plan.config.env.scene.model_file), output)
     motion_file = (
         root / "src/unilab/assets" / str(plan.config.env.commands.motion.params.motion_file)
@@ -231,6 +287,7 @@ def evaluate(checkpoint: Path, output: Path, *, root: Path) -> dict:
     result = dict(
         checkpoint=str(checkpoint),
         checkpoint_sha256=plan.checkpoint_sha256,
+        physics_backend=backend,
         strict_preflight=True,
         training_audit=audit,
         protocol=protocol,
