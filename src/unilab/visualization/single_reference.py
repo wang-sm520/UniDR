@@ -217,13 +217,16 @@ def _reference_states(
         raise ValueError("G1 reference DoF, body layout or joint order mismatch")
     data, cache = mujoco.MjData(model), []
     with np.load(motion_file) as clip:
+        count = len(clip["joint_pos"])
         if (
             int(clip["fps"][0]) != FPS
-            or clip["joint_pos"].shape != (225, 29)
-            or np.any((phases < 0) | (phases >= 225))
+            or count < 2
+            or clip["joint_pos"].shape != (count, 29)
+            or not np.issubdtype(phases.dtype, np.integer)
+            or np.any((phases < 0) | (phases >= count))
         ):
             raise ValueError("Reference clip or recorded phase mismatch")
-        for frame in range(225):
+        for frame in range(count):
             data.qpos[:3], data.qpos[3:7], data.qpos[7:] = (
                 clip["body_pos_w"][frame, 1],
                 clip["body_quat_w"][frame, 1],
@@ -464,7 +467,15 @@ def _record_plan(
     return result
 
 
-def _render_recording(states: np.ndarray, refs: np.ndarray, paths: list[str], output: Path) -> Path:
+def _render_recording(
+    states: np.ndarray,
+    refs: np.ndarray,
+    paths: list[str],
+    output: Path,
+    *,
+    cam_azimuth: float = 90.0,
+    preview_indices: tuple[int, ...] = (0, 109, 124, 139, 169, 172, 224, 449),
+) -> Path:
     frames = render_many.render_states_get_frames_tracking(
         list(np.concatenate((states, refs), axis=1)),
         paths,
@@ -474,12 +485,12 @@ def _render_recording(states: np.ndarray, refs: np.ndarray, paths: list[str], ou
         render_spacing=0.0,
         cam_distance=3.6,
         cam_elevation=-12.0,
-        cam_azimuth=90.0,
+        cam_azimuth=cam_azimuth,
     )
-    if len(frames) != STEPS or any(float(frame.std()) < 5 for frame in frames):
+    if len(frames) != len(states) or any(float(frame.std()) < 5 for frame in frames):
         raise RuntimeError("Missing or blank rendered frames")
     sheet = Image.new("RGB", (1600, 450))
-    for i, index in enumerate((0, 109, 124, 139, 169, 172, 224, 449)):
+    for i, index in enumerate(preview_indices):
         sheet.paste(
             Image.fromarray(frames[index]).resize((400, 225)), ((i % 4) * 400, (i // 4) * 225)
         )

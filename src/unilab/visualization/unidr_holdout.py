@@ -290,7 +290,7 @@ class PhaseTelemetry:
         return row
 
 
-def validate_video(path: Path) -> dict[str, Any]:
+def validate_video(path: Path, *, expected_steps: int = STEPS) -> dict[str, Any]:
     """Fully decode the exported stream and verify its real frame count and format."""
     frames = imageio_ffmpeg.read_frames(str(path))
     try:
@@ -329,12 +329,12 @@ def validate_video(path: Path) -> dict[str, Any]:
     if (
         metadata["size"] != (1280, 720)
         or metadata["fps"] != FPS
-        or metadata["duration"] < 20
+        or abs(metadata["duration"] - expected_steps / FPS) > 0.02
         or not counts
-        or counts[-1] != STEPS
+        or counts[-1] != expected_steps
     ):
         raise ValueError(
-            "Holdout video must decode all 1000 frames at 1280x720, 50 fps, 20 seconds"
+            f"Holdout video must decode all {expected_steps} frames at 1280x720, 50 fps"
         )
     return {
         "frames": counts[-1],
