@@ -122,17 +122,36 @@ def collect(
     plan: HoldoutPlan, root: Path, backend: str = "mujoco", *, output: Path | None = None
 ) -> tuple[list[dict], np.ndarray, dict]:
     override = nominal_override(plan, root, backend)
-    total = MOTION_STEPS + HOLD_STEPS
-    rows = []
-    snapshots = []
     with closing(
         registry_env_factory(str(plan.config.training.task_name), backend)(1, override)
     ) as env:
+        rows, states = collect_trial(plan, env, backend, output=output)
+    return rows, states, override
+
+
+def collect_trial(
+    plan: HoldoutPlan,
+    env: Any,
+    backend: str,
+    *,
+    output: Path | None = None,
+    sample: dict | None = None,
+) -> tuple[list[dict], np.ndarray]:
+    """Reset normally and record one complete trial in an already constructed owner."""
+    from unilab.visualization.motion_perturbation import validate_initial
+
+    total = MOTION_STEPS + HOLD_STEPS
+    rows = []
+    snapshots = []
+    # Reset observations and policy inference do not need autograd.
+    with torch.inference_mode():
         if env.cfg.max_episode_steps != 500 or not np.isclose(env.step_dt, 0.02, atol=1e-12):
             raise ValueError("This diagnostic requires 50 Hz control and the native 10s timeout")
         continuation = FailureTailTerminations(env, total + 1)
         env.termination_manager = continuation
         env.set_autoreset(False)
+        if sample is not None:
+            env.command_manager.get_term("motion").cfg.sample = sample
         obs, _ = env.reset(seed=1)
         actor_dim = plan.metadata["actor_dim"]
         if {k: v.shape for k, v in obs.items()} != {"obs": (1, actor_dim), "critic": (1, 286)}:
@@ -151,10 +170,20 @@ def collect(
             NativeMotionReader(
                 env.scene["robot"], list(plan.config.env.scene.entities.robot.joint_names)
             )
-            if backend != "mujoco"
+            if backend != "mujoco" or sample is not None
             else None
         )
         initial = reader.read(0.0) if reader is not None else None
+        if sample is not None:
+            validation = validate_initial(
+                env,
+                motion,
+                initial,
+                sample,
+                list(plan.config.env.scene.entities.robot.joint_names),
+            )
+            if output is not None:
+                _write(output / "initial_validation.json", validation)
         with torch.inference_mode():
             for step in range(total):
                 frame = int(motion.time_steps[0])
@@ -174,7 +203,7 @@ def collect(
                     raise ValueError(f"Non-finite {backend} transition")
                 if session is not None:
                     session.snapshot()
-                elif reader is not None:
+                if reader is not None:
                     snapshots.append(reader.read((step + 1) / FPS))
                 rows.append(
                     dict(
@@ -209,7 +238,7 @@ def collect(
     if states.shape != (total, 1, 72) or not np.isfinite(states).all():
         raise ValueError("Incomplete or invalid physics recording")
     np.testing.assert_allclose(states[:, 0, 0], np.arange(1, total + 1) / FPS, atol=1e-7)
-    return rows, states, override
+    return rows, states
 
 
 def evaluate(checkpoint: Path, output: Path, *, root: Path, backend: str = "mujoco") -> dict:
@@ -238,6 +267,35 @@ def evaluate(checkpoint: Path, output: Path, *, root: Path, backend: str = "mujo
         / ("mujoco_env_override.json" if backend == "mujoco" else "native_env_override.json"),
         override,
     )
+    recording = save_recording(plan, root, output, rows, states, render=True)
+    if any(not torch.equal(v, plan.actor.state_dict()[k]) for k, v in before.items()):
+        raise RuntimeError("Actor or normalizer changed during evaluation")
+    if sha256(checkpoint.read_bytes()).hexdigest() != plan.checkpoint_sha256:
+        raise RuntimeError("Checkpoint changed during evaluation")
+    result = dict(
+        checkpoint=str(checkpoint),
+        checkpoint_sha256=plan.checkpoint_sha256,
+        physics_backend=backend,
+        strict_preflight=True,
+        training_audit=audit,
+        protocol=protocol,
+        actor_normalizer_unchanged=True,
+        **recording,
+    )
+    _write(output / "verification.json", result)
+    return result
+
+
+def save_recording(
+    plan: HoldoutPlan,
+    root: Path,
+    output: Path,
+    rows: list[dict],
+    states: np.ndarray,
+    *,
+    render: bool,
+) -> dict:
+    """Score all captured transitions; optionally render the same recorded states."""
     model, paths = _render_models(root / str(plan.config.env.scene.model_file), output)
     motion_file = (
         root / "src/unilab/assets" / str(plan.config.env.commands.motion.params.motion_file)
@@ -270,10 +328,8 @@ def evaluate(checkpoint: Path, output: Path, *, root: Path, backend: str = "mujo
         for row in rows:
             stream.write(json.dumps(row, allow_nan=False) + "\n")
     _write(output / "summary.json", summary)
-    if any(not torch.equal(v, plan.actor.state_dict()[k]) for k, v in before.items()):
-        raise RuntimeError("Actor or normalizer changed during evaluation")
-    if sha256(checkpoint.read_bytes()).hexdigest() != plan.checkpoint_sha256:
-        raise RuntimeError("Checkpoint changed during evaluation")
+    if not render:
+        return dict(summary=summary, video=None)
     w, x, y, z = refs[0, 0, 4:8]
     azimuth = 180 + float(np.degrees(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))))
     video = _render_recording(
@@ -285,18 +341,10 @@ def evaluate(checkpoint: Path, output: Path, *, root: Path, backend: str = "mujo
         preview_indices=(0, 199, 399, 599, 799, 868, 999, 1118),
     )
     result = dict(
-        checkpoint=str(checkpoint),
-        checkpoint_sha256=plan.checkpoint_sha256,
-        physics_backend=backend,
-        strict_preflight=True,
-        training_audit=audit,
-        protocol=protocol,
         summary=summary,
-        actor_normalizer_unchanged=True,
         camera_azimuth_degrees=azimuth,
         video=str(video),
         video_sha256=sha256(video.read_bytes()).hexdigest(),
         format=validate_video(video, expected_steps=len(states)),
     )
-    _write(output / "verification.json", result)
     return result
