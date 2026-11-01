@@ -197,3 +197,23 @@ air-5090 上 `~/wang-sm/UniDR` 停在 `1ac99d4`（`main`，远程 `wang-sm520/Un
   骨盆最低 0.21/0.18 m，结束未站立。1500 轮中间模型同样失败（`interim-1500/`）。
 - 对照：旧物理配置下 160 维 Genesis 单源在 MuJoCo 的 5000 轮也失败（落地阶段，整段关节 RMS 0.484），8000–9500 轮才通过；
   四源联合 10000 轮通过（`UniDR-baselines-resume-10000` 评测报告，评测工具不同，仅作参考）。
+
+## 迁移与双机实验（2026-11-01 晚）
+
+提交 `02818dd`（本分支，未推送）。以 `git bundle`（`1ac99d4..claude/g1-real-deploy-20261031`，
+SHA-256 `9fda0dac…6906`）经本机中转到 air-5090，在新 worktree `~/wang-sm/UniDR-g157` 检出，未改动原
+`~/wang-sm/UniDR`。62 个忽略资产（G1 网格、后空翻参考）与 3090 逐个 SHA-256 一致；`uv.lock` 与 `1ac99d4` 相同，
+复用其 `.venv`，导入路径由 `logs/real-deploy-20261101-air/environment.sh` 指向新 worktree。
+air-5090 的 venv 无 Isaac Sim/Gym，GPU 被另一训练占用约 29 GB、利用率 99%，因此四源放在 3090。
+
+新增后空翻 157 维配置：`unidr_g157`（公共观测）、`unidr_{isaacsim,isaacgym,genesis,motrix}_g157`、
+`unidr_four_gpu_g157`、`unidr_single_gpu_g157`（单卡四源）、`motrix_g157`（Motrix 单源 4096 环境 10000 轮）。
+冒烟：四源每源 8 环境 2 轮通过并可导出（同步清单一致性校验通过）；Motrix 单源在两台机器都通过并可导出。
+
+| 机器 | 服务 | 实验 | 输出 |
+|---|---|---|---|
+| 3090 | `unidr-g157-flip-four-20261101` | 四源，每源 1024 环境，10000 轮 | `logs/real-deploy-20261031/four-g157-10000/` |
+| 3090 | `unidr-g157-flip-genesis-resume-20261101` | Genesis 单源从 `model_4999` 续训到 10000 | `logs/real-deploy-20261031/train-g157/flip-resume-10000/` |
+| air-5090 | `unidr-g157-flip-motrix-20261101` | Motrix 单源 4096 环境 10000 轮 | `~/wang-sm/UniDR-g157/logs/real-deploy-20261101-air/motrix-g157-10000/` |
+
+三者预算同为 10000 轮、每轮 4096×24 个样本；Genesis 单源为续训（恢复优化器与 normalizer，重新开始回合）。

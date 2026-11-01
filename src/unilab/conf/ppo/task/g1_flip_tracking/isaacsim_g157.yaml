@@ -1,0 +1,11 @@
+# @package _global_
+# Single-source Isaac Sim flip with the deployable 157-D actor; same profile as the
+# Isaac Sim source of unidr_single_gpu_g157, trained alone with 4096 environments.
+defaults:
+  - /task/g1_flip_tracking/unidr_isaacsim_g157
+  - _self_
+
+algo:
+  num_envs: 4096
+  max_iterations: 10000
+  save_interval: 500
