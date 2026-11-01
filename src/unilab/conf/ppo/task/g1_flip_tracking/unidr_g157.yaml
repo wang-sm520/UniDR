@@ -1,0 +1,17 @@
+# @package _global_
+# Four-source flip profile with the deployable 157-D actor (see genesis_g157.yaml):
+# no anchor position / base linear velocity, pelvis gyro, plus pelvis projected gravity.
+defaults:
+  - /task/g1_flip_tracking/unidr
+  - _self_
+
+env:
+  observations:
+    actor:
+      terms:
+        motion_anchor_pos_b: null
+        base_lin_vel: null
+        base_ang_vel:
+          params: {sensor_name: pelvis_gyro}
+        projected_gravity:
+          func: unilab.envs.mdp.projected_gravity

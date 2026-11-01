@@ -45,7 +45,11 @@ def _load_training(checkpoint: Path, root: Path) -> tuple[DictConfig, dict, dict
     cfg = OmegaConf.create(run["config"])
     if not isinstance(cfg, DictConfig):
         raise ValueError("Saved training config must be a mapping")
-    if cfg.training.task_name not in {"G1MotionTracking", "G1MotionTrackingDeploy"}:
+    if cfg.training.task_name not in {
+        "G1MotionTracking",
+        "G1MotionTrackingDeploy",
+        "G1FlipTracking",
+    }:
         raise ValueError("Expected a G1 motion-tracking task owner")
     if cfg.algo.algo != "ppo" or run.get("contract_snapshot") != extract_contract_snapshot(cfg):
         raise ValueError("A complete, consistent PPO training contract is required")

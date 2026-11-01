@@ -1,0 +1,26 @@
+[project]
+name = "unidr-g1-deploy"
+version = "0.1.0"
+description = "Run exported UniDR G1 motion policies on the Unitree G1 through unitree_sdk2py"
+requires-python = ">=3.8"
+# unitree_sdk2py is installed from https://github.com/unitreerobotics/unitree_sdk2_python
+# (editable, so its CRC shared library is found); it pins cyclonedds==0.10.2.
+dependencies = ["numpy", "onnxruntime", "cyclonedds==0.10.2"]
+
+[project.optional-dependencies]
+sim = ["mujoco"]
+test = ["mujoco", "pytest"]
+
+[project.scripts]
+unidr-g1-run = "unidr_g1_deploy.run:main"
+unidr-g1-bridge = "unidr_g1_deploy.bridge:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["unidr_g1_deploy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

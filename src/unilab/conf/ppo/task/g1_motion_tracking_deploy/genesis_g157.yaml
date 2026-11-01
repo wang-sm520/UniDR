@@ -1,0 +1,20 @@
+# @package _global_
+# Single-source Genesis dance with the deploy observation contract plus projected
+# gravity (157-D actor): the 154-D deploy terms, then the pelvis gravity direction
+# in the pelvis frame, which the real robot reads from its pelvis IMU quaternion.
+# Parameter DR is inherited unchanged from the four-source deploy owner.
+defaults:
+  - /task/g1_motion_tracking_deploy/unidr_genesis
+  - _self_
+
+algo:
+  num_envs: 4096
+  max_iterations: 5000
+  save_interval: 500
+
+env:
+  observations:
+    actor:
+      terms:
+        projected_gravity:
+          func: unilab.envs.mdp.projected_gravity

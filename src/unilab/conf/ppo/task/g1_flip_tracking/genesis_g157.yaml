@@ -1,0 +1,24 @@
+# @package _global_
+# Single-source Genesis backflip with a deployable 157-D actor. Removes the two
+# inputs a robot cannot measure without state estimation (anchor position and
+# base linear velocity), reads the pelvis gyro like the hardware IMU, and adds
+# pelvis projected gravity. The critic keeps its privileged terms.
+defaults:
+  - /task/g1_flip_tracking/unidr_genesis
+  - _self_
+
+algo:
+  num_envs: 4096
+  max_iterations: 5000
+  save_interval: 500
+
+env:
+  observations:
+    actor:
+      terms:
+        motion_anchor_pos_b: null
+        base_lin_vel: null
+        base_ang_vel:
+          params: {sensor_name: pelvis_gyro}
+        projected_gravity:
+          func: unilab.envs.mdp.projected_gravity
