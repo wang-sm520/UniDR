@@ -1,5 +1,27 @@
 # G1 后空翻 Mimic 验证记录
 
+## 范围变更（v2）
+
+以 `TASK-flip-mimic-v2.md` 为当前任务，起点 HEAD 已核实为 `1d69f58`。
+只保留无噪声 839 维 actor 和 `motion_joint_pos.weight=0.5`；其余配置与对应 g157 相同。
+2.1 资产保留、未启用；2.3 已撤回（`d92ca71`）；2.4 已撤回（`49eaf1c`）；
+旧 2.5 已撤回（`53a1398`），将在新 owner 重加；2.6 按用户决定不做。
+以下旧版章节保留为历史过程记录，不能视作 v2 的启用配置或最终验收。
+
+### v2 第 1 节：清理
+
+依次执行 `git revert --no-edit ce51a8f`、`git revert --no-edit 9185934`、
+`git revert --no-edit abd8bb0`，全部无冲突。
+`git diff 8763f24 HEAD -- src/unilab/base src/unilab/envs src/unilab/managers/action_manager.py`
+为空；`mimic_actions.py` 与 `test_mimic_action_timing.py` 已删除。
+回归命令为 `uv run --no-sync pytest -q tests/envs/test_flip_mimic.py tests/envs/test_motion_loader.py tests/envs/test_motion_command_partial_reset.py tests/managers/test_observation_history_lags.py`。
+结果 **22 passed**，日志位于 `logs/flip-mimic-20261102/v2/section1-regression-rerun.log`。
+首个命令因误写不存在的 `tests/managers/test_action_manager.py` 未收集测试，保留于
+`section1-regression.log`；修正路径后重跑。
+
+流程偏离：上述三个 revert 使用 Git 自动生成的原始 message，未追加 Co-Authored-By；
+为遵守不重写历史的要求保留原提交。后续阶段提交均追加指定署名。
+
 任务来源：仓库根目录 `TASK-flip-mimic.md`。工作分支：
 `claude/g1-flip-mimic-20261102`，基线 `8763f24`。本任务只做 smoke，
 不推送、不启动正式训练，不修改其他工作树、只读参考仓库或共享缓存。
