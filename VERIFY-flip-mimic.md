@@ -290,6 +290,44 @@ manifest含839布局、17/3历史容量、reset填充规则、projected yaw阈�
 文档契约检查最终**20 passed**（`v2/final-doc-tests-rerun.log`）；初次因报告中的
 裸`actor`等式被识别为CLI override失败，改为中文维度表述后通过，未改文档检查器。
 
+### v2 第 6 节：交付与未完成项
+
+本轮任务要求的实现、四后端读回、六组单源/四源smoke、新owner重新导出、
+逐项parity、autoreset与sim2sim流程均已完成。训练配置最终只启用无噪声839维actor、
+关节奖励0.5、初始关节角±0.1和线速度push；没有参数DR或根初始扰动。
+
+| 阶段 | 对应提交 |
+| --- | --- |
+| 第1节撤回与记录 | `53a1398`、`49eaf1c`、`d92ca71`、`a6e0491` |
+| 第2节新owner | `f61b0d7` |
+| 第3节确定性观测测试 | `f969ca1` |
+| 第7.1节独立语义修正 | `522e499` |
+| 第4节导出与部署 | `bf7fab4` |
+| step观测float32修正 | `36c653e` |
+| 第8/8.4节owner、diff和四后端读回 | `ab032cb` |
+| 仅push的四源行为比较修正 | `6b64372` |
+| 第5节最终smoke和数值记录 | `36ea737` |
+| 第6节交付整理 | 本提交 |
+
+主要交付文件：
+
+- `src/unilab/conf/ppo/task/g1_flip_tracking/*mimic.yaml`：10个owner及最终8.4启用项。
+- `src/unilab/tasks/motion_tracking/common/mimic_observations.py`、观测manager/环形缓冲和Sim2Sim契约：
+  窗口、非连续历史、局部参考位置与float32输出；对应`tests/envs`、`tests/tasks`、`tests/managers`回归。
+- `src/unilab/training/motion_export.py`、`synchronous.py`：839元数据与四源行为比较；
+  对应`tests/training`回归。
+- `deploy/unidr_g1_deploy/{bundle,math3d,observation,controller}.py`、
+  `deploy/tools/record_golden.py`、`deploy/tests`：独立运行时、录制及旧/新对拍。
+- 本报告及`logs/flip-mimic-20261102/v2/dr8/`中提交的脚本、owner diff、读回汇总；
+  最终单源/四源/部署精简JSON随交付提交，大日志、checkpoint、bundle和视频保留本树gitignored路径。
+- 第一轮的leadin脚本和资产仍保留，但最终owner不引用。
+
+未完成的通用门禁只有两项：Pyright的10个基线类型错误，以及共享venv的1个安装元数据路径检查。
+两者原因与证据见第5节，不能把它们报告为全绿。没有修改无关基线代码、共享环境或vendor来绕过检查。
+slow测试、正式训练、真机运行未测；smoke策略表现不作为训练成功或真实空翻成功的证据。
+原参考速度坐标问题按7.2保留；projected yaw最大相邻跳变增大已如实记录在「待监督确认」。
+没有push远端、没有改写历史；`vendor/unisim`和旧g157均未修改。
+
 ## 第一轮历史记录（已由v2及第7/8节取代）
 
 以下命令和数字只描述第一轮。噪声/bias、混合采样、动作延迟/滤波均未在最终owner启用。

@@ -1,0 +1,1031 @@
+{
+  "batch": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307",
+  "runs": {
+    "genesis_g157": {
+      "run_directory": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/genesis_g157",
+      "num_envs": 64,
+      "requested_iterations": 20,
+      "exit_code": 0,
+      "process_timing": {
+        "elapsed_seconds": 23.2,
+        "max_rss_kib": 2892324,
+        "exit_code": 0
+      },
+      "actor_dim": 157,
+      "critic_dim": 286,
+      "stdout_iteration_seconds": [
+        0.82,
+        0.54,
+        0.53,
+        0.56,
+        0.54,
+        0.55,
+        0.55,
+        0.57,
+        0.54,
+        0.59,
+        0.54,
+        0.57,
+        0.56,
+        0.57,
+        0.56,
+        0.59,
+        0.56,
+        0.56,
+        0.56,
+        0.56
+      ],
+      "checkpoints": [
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/genesis_g157/training/model_0.pt",
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/genesis_g157/training/model_19.pt"
+      ],
+      "iterations": [
+        {
+          "iteration": 0,
+          "collection_seconds": 0.6712949275970459,
+          "learning_seconds": 0.14953875541687012,
+          "total_seconds": 0.820833683013916
+        },
+        {
+          "iteration": 1,
+          "collection_seconds": 0.4863770008087158,
+          "learning_seconds": 0.055272817611694336,
+          "total_seconds": 0.5416498184204102
+        },
+        {
+          "iteration": 2,
+          "collection_seconds": 0.47456932067871094,
+          "learning_seconds": 0.05443096160888672,
+          "total_seconds": 0.5290002822875977
+        },
+        {
+          "iteration": 3,
+          "collection_seconds": 0.5093176364898682,
+          "learning_seconds": 0.054619789123535156,
+          "total_seconds": 0.5639374256134033
+        },
+        {
+          "iteration": 4,
+          "collection_seconds": 0.4855079650878906,
+          "learning_seconds": 0.05581808090209961,
+          "total_seconds": 0.5413260459899902
+        },
+        {
+          "iteration": 5,
+          "collection_seconds": 0.4962430000305176,
+          "learning_seconds": 0.05555105209350586,
+          "total_seconds": 0.5517940521240234
+        },
+        {
+          "iteration": 6,
+          "collection_seconds": 0.4995758533477783,
+          "learning_seconds": 0.054521799087524414,
+          "total_seconds": 0.5540976524353027
+        },
+        {
+          "iteration": 7,
+          "collection_seconds": 0.5118515491485596,
+          "learning_seconds": 0.05428481101989746,
+          "total_seconds": 0.566136360168457
+        },
+        {
+          "iteration": 8,
+          "collection_seconds": 0.48187804222106934,
+          "learning_seconds": 0.054464101791381836,
+          "total_seconds": 0.5363421440124512
+        },
+        {
+          "iteration": 9,
+          "collection_seconds": 0.5327212810516357,
+          "learning_seconds": 0.05373525619506836,
+          "total_seconds": 0.5864565372467041
+        },
+        {
+          "iteration": 10,
+          "collection_seconds": 0.4844322204589844,
+          "learning_seconds": 0.05430459976196289,
+          "total_seconds": 0.5387368202209473
+        },
+        {
+          "iteration": 11,
+          "collection_seconds": 0.5139477252960205,
+          "learning_seconds": 0.05439162254333496,
+          "total_seconds": 0.5683393478393555
+        },
+        {
+          "iteration": 12,
+          "collection_seconds": 0.5077993869781494,
+          "learning_seconds": 0.05502820014953613,
+          "total_seconds": 0.5628275871276855
+        },
+        {
+          "iteration": 13,
+          "collection_seconds": 0.5126924514770508,
+          "learning_seconds": 0.05341982841491699,
+          "total_seconds": 0.5661122798919678
+        },
+        {
+          "iteration": 14,
+          "collection_seconds": 0.5006542205810547,
+          "learning_seconds": 0.054804325103759766,
+          "total_seconds": 0.5554585456848145
+        },
+        {
+          "iteration": 15,
+          "collection_seconds": 0.529998779296875,
+          "learning_seconds": 0.055245399475097656,
+          "total_seconds": 0.5852441787719727
+        },
+        {
+          "iteration": 16,
+          "collection_seconds": 0.503669023513794,
+          "learning_seconds": 0.05413055419921875,
+          "total_seconds": 0.5577995777130127
+        },
+        {
+          "iteration": 17,
+          "collection_seconds": 0.5064246654510498,
+          "learning_seconds": 0.05379080772399902,
+          "total_seconds": 0.5602154731750488
+        },
+        {
+          "iteration": 18,
+          "collection_seconds": 0.5078742504119873,
+          "learning_seconds": 0.05514812469482422,
+          "total_seconds": 0.5630223751068115
+        },
+        {
+          "iteration": 19,
+          "collection_seconds": 0.5072100162506104,
+          "learning_seconds": 0.05421590805053711,
+          "total_seconds": 0.5614259243011475
+        }
+      ],
+      "completed_iterations": 20,
+      "iteration_seconds": {
+        "mean": 0.570537805557251,
+        "median": 0.5608206987380981,
+        "min": 0.5290002822875977,
+        "max": 0.820833683013916,
+        "last_ten_mean": 0.5619182109832763,
+        "source": "TensorBoard Perf/collection_time + Perf/learning_time"
+      }
+    },
+    "genesis_mimic": {
+      "run_directory": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/genesis_mimic",
+      "num_envs": 64,
+      "requested_iterations": 20,
+      "exit_code": 0,
+      "process_timing": {
+        "elapsed_seconds": 23.65,
+        "max_rss_kib": 2898128,
+        "exit_code": 0
+      },
+      "actor_dim": 839,
+      "critic_dim": 286,
+      "stdout_iteration_seconds": [
+        0.81,
+        0.57,
+        0.55,
+        0.6,
+        0.57,
+        0.58,
+        0.58,
+        0.59,
+        0.58,
+        0.59,
+        0.57,
+        0.59,
+        0.61,
+        0.58,
+        0.58,
+        0.59,
+        0.58,
+        0.59,
+        0.6,
+        0.57
+      ],
+      "checkpoints": [
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/genesis_mimic/training/model_0.pt",
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/genesis_mimic/training/model_19.pt"
+      ],
+      "iterations": [
+        {
+          "iteration": 0,
+          "collection_seconds": 0.6613674163818359,
+          "learning_seconds": 0.15039420127868652,
+          "total_seconds": 0.8117616176605225
+        },
+        {
+          "iteration": 1,
+          "collection_seconds": 0.5080859661102295,
+          "learning_seconds": 0.057707786560058594,
+          "total_seconds": 0.5657937526702881
+        },
+        {
+          "iteration": 2,
+          "collection_seconds": 0.49793195724487305,
+          "learning_seconds": 0.05527234077453613,
+          "total_seconds": 0.5532042980194092
+        },
+        {
+          "iteration": 3,
+          "collection_seconds": 0.5442783832550049,
+          "learning_seconds": 0.0546107292175293,
+          "total_seconds": 0.5988891124725342
+        },
+        {
+          "iteration": 4,
+          "collection_seconds": 0.5137405395507812,
+          "learning_seconds": 0.05473494529724121,
+          "total_seconds": 0.5684754848480225
+        },
+        {
+          "iteration": 5,
+          "collection_seconds": 0.5250685214996338,
+          "learning_seconds": 0.05567121505737305,
+          "total_seconds": 0.5807397365570068
+        },
+        {
+          "iteration": 6,
+          "collection_seconds": 0.5253612995147705,
+          "learning_seconds": 0.05484271049499512,
+          "total_seconds": 0.5802040100097656
+        },
+        {
+          "iteration": 7,
+          "collection_seconds": 0.5319061279296875,
+          "learning_seconds": 0.0551152229309082,
+          "total_seconds": 0.5870213508605957
+        },
+        {
+          "iteration": 8,
+          "collection_seconds": 0.5228667259216309,
+          "learning_seconds": 0.055548906326293945,
+          "total_seconds": 0.5784156322479248
+        },
+        {
+          "iteration": 9,
+          "collection_seconds": 0.540635347366333,
+          "learning_seconds": 0.053334712982177734,
+          "total_seconds": 0.5939700603485107
+        },
+        {
+          "iteration": 10,
+          "collection_seconds": 0.5113399028778076,
+          "learning_seconds": 0.0544741153717041,
+          "total_seconds": 0.5658140182495117
+        },
+        {
+          "iteration": 11,
+          "collection_seconds": 0.5333514213562012,
+          "learning_seconds": 0.054767608642578125,
+          "total_seconds": 0.5881190299987793
+        },
+        {
+          "iteration": 12,
+          "collection_seconds": 0.5522732734680176,
+          "learning_seconds": 0.05363726615905762,
+          "total_seconds": 0.6059105396270752
+        },
+        {
+          "iteration": 13,
+          "collection_seconds": 0.5288362503051758,
+          "learning_seconds": 0.05449819564819336,
+          "total_seconds": 0.5833344459533691
+        },
+        {
+          "iteration": 14,
+          "collection_seconds": 0.5242524147033691,
+          "learning_seconds": 0.053780555725097656,
+          "total_seconds": 0.5780329704284668
+        },
+        {
+          "iteration": 15,
+          "collection_seconds": 0.5335085391998291,
+          "learning_seconds": 0.05425000190734863,
+          "total_seconds": 0.5877585411071777
+        },
+        {
+          "iteration": 16,
+          "collection_seconds": 0.5287196636199951,
+          "learning_seconds": 0.05376768112182617,
+          "total_seconds": 0.5824873447418213
+        },
+        {
+          "iteration": 17,
+          "collection_seconds": 0.5374529361724854,
+          "learning_seconds": 0.05423712730407715,
+          "total_seconds": 0.5916900634765625
+        },
+        {
+          "iteration": 18,
+          "collection_seconds": 0.5478298664093018,
+          "learning_seconds": 0.055528879165649414,
+          "total_seconds": 0.6033587455749512
+        },
+        {
+          "iteration": 19,
+          "collection_seconds": 0.5144641399383545,
+          "learning_seconds": 0.054898977279663086,
+          "total_seconds": 0.5693631172180176
+        }
+      ],
+      "completed_iterations": 20,
+      "iteration_seconds": {
+        "mean": 0.5937171936035156,
+        "median": 0.5829108953475952,
+        "min": 0.5532042980194092,
+        "max": 0.8117616176605225,
+        "last_ten_mean": 0.5855868816375732,
+        "source": "TensorBoard Perf/collection_time + Perf/learning_time"
+      }
+    },
+    "motrix_g157": {
+      "run_directory": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/motrix_g157",
+      "num_envs": 64,
+      "requested_iterations": 20,
+      "exit_code": 0,
+      "process_timing": {
+        "elapsed_seconds": 7.39,
+        "max_rss_kib": 1863076,
+        "exit_code": 0
+      },
+      "actor_dim": 157,
+      "critic_dim": 286,
+      "stdout_iteration_seconds": [
+        0.45,
+        0.18,
+        0.17,
+        0.21,
+        0.16,
+        0.19,
+        0.18,
+        0.21,
+        0.2,
+        0.22,
+        0.21,
+        0.21,
+        0.22,
+        0.2,
+        0.19,
+        0.2,
+        0.21,
+        0.19,
+        0.22,
+        0.19
+      ],
+      "checkpoints": [
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/motrix_g157/training/model_0.pt",
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/motrix_g157/training/model_19.pt"
+      ],
+      "iterations": [
+        {
+          "iteration": 0,
+          "collection_seconds": 0.29257678985595703,
+          "learning_seconds": 0.1529240608215332,
+          "total_seconds": 0.44550085067749023
+        },
+        {
+          "iteration": 1,
+          "collection_seconds": 0.1361861228942871,
+          "learning_seconds": 0.04528212547302246,
+          "total_seconds": 0.18146824836730957
+        },
+        {
+          "iteration": 2,
+          "collection_seconds": 0.13006806373596191,
+          "learning_seconds": 0.044706106185913086,
+          "total_seconds": 0.174774169921875
+        },
+        {
+          "iteration": 3,
+          "collection_seconds": 0.16315436363220215,
+          "learning_seconds": 0.04553866386413574,
+          "total_seconds": 0.2086930274963379
+        },
+        {
+          "iteration": 4,
+          "collection_seconds": 0.11882853507995605,
+          "learning_seconds": 0.04499340057373047,
+          "total_seconds": 0.16382193565368652
+        },
+        {
+          "iteration": 5,
+          "collection_seconds": 0.1490650177001953,
+          "learning_seconds": 0.04439091682434082,
+          "total_seconds": 0.19345593452453613
+        },
+        {
+          "iteration": 6,
+          "collection_seconds": 0.13055753707885742,
+          "learning_seconds": 0.04482412338256836,
+          "total_seconds": 0.17538166046142578
+        },
+        {
+          "iteration": 7,
+          "collection_seconds": 0.16635608673095703,
+          "learning_seconds": 0.04473400115966797,
+          "total_seconds": 0.211090087890625
+        },
+        {
+          "iteration": 8,
+          "collection_seconds": 0.15173959732055664,
+          "learning_seconds": 0.04567527770996094,
+          "total_seconds": 0.19741487503051758
+        },
+        {
+          "iteration": 9,
+          "collection_seconds": 0.17917728424072266,
+          "learning_seconds": 0.04507160186767578,
+          "total_seconds": 0.22424888610839844
+        },
+        {
+          "iteration": 10,
+          "collection_seconds": 0.16370344161987305,
+          "learning_seconds": 0.0450434684753418,
+          "total_seconds": 0.20874691009521484
+        },
+        {
+          "iteration": 11,
+          "collection_seconds": 0.1683182716369629,
+          "learning_seconds": 0.044800519943237305,
+          "total_seconds": 0.2131187915802002
+        },
+        {
+          "iteration": 12,
+          "collection_seconds": 0.17403578758239746,
+          "learning_seconds": 0.04955697059631348,
+          "total_seconds": 0.22359275817871094
+        },
+        {
+          "iteration": 13,
+          "collection_seconds": 0.15805530548095703,
+          "learning_seconds": 0.04479527473449707,
+          "total_seconds": 0.2028505802154541
+        },
+        {
+          "iteration": 14,
+          "collection_seconds": 0.1466515064239502,
+          "learning_seconds": 0.04547286033630371,
+          "total_seconds": 0.1921243667602539
+        },
+        {
+          "iteration": 15,
+          "collection_seconds": 0.15382051467895508,
+          "learning_seconds": 0.04658341407775879,
+          "total_seconds": 0.20040392875671387
+        },
+        {
+          "iteration": 16,
+          "collection_seconds": 0.1696329116821289,
+          "learning_seconds": 0.04490089416503906,
+          "total_seconds": 0.21453380584716797
+        },
+        {
+          "iteration": 17,
+          "collection_seconds": 0.14998841285705566,
+          "learning_seconds": 0.044896602630615234,
+          "total_seconds": 0.1948850154876709
+        },
+        {
+          "iteration": 18,
+          "collection_seconds": 0.17669081687927246,
+          "learning_seconds": 0.044777870178222656,
+          "total_seconds": 0.22146868705749512
+        },
+        {
+          "iteration": 19,
+          "collection_seconds": 0.14195704460144043,
+          "learning_seconds": 0.044834136962890625,
+          "total_seconds": 0.18679118156433105
+        }
+      ],
+      "completed_iterations": 20,
+      "iteration_seconds": {
+        "mean": 0.21171828508377075,
+        "median": 0.20162725448608398,
+        "min": 0.16382193565368652,
+        "max": 0.44550085067749023,
+        "last_ten_mean": 0.20585160255432128,
+        "source": "TensorBoard Perf/collection_time + Perf/learning_time"
+      }
+    },
+    "motrix_mimic": {
+      "run_directory": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/motrix_mimic",
+      "num_envs": 64,
+      "requested_iterations": 20,
+      "exit_code": 0,
+      "process_timing": {
+        "elapsed_seconds": 8.15,
+        "max_rss_kib": 1864880,
+        "exit_code": 0
+      },
+      "actor_dim": 839,
+      "critic_dim": 286,
+      "stdout_iteration_seconds": [
+        0.46,
+        0.19,
+        0.2,
+        0.22,
+        0.22,
+        0.25,
+        0.23,
+        0.24,
+        0.21,
+        0.24,
+        0.22,
+        0.24,
+        0.23,
+        0.24,
+        0.24,
+        0.25,
+        0.24,
+        0.24,
+        0.28,
+        0.26
+      ],
+      "checkpoints": [
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/motrix_mimic/training/model_0.pt",
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/motrix_mimic/training/model_19.pt"
+      ],
+      "iterations": [
+        {
+          "iteration": 0,
+          "collection_seconds": 0.3058152198791504,
+          "learning_seconds": 0.15651464462280273,
+          "total_seconds": 0.4623298645019531
+        },
+        {
+          "iteration": 1,
+          "collection_seconds": 0.14844369888305664,
+          "learning_seconds": 0.04509139060974121,
+          "total_seconds": 0.19353508949279785
+        },
+        {
+          "iteration": 2,
+          "collection_seconds": 0.15575718879699707,
+          "learning_seconds": 0.044898271560668945,
+          "total_seconds": 0.20065546035766602
+        },
+        {
+          "iteration": 3,
+          "collection_seconds": 0.17441201210021973,
+          "learning_seconds": 0.04635143280029297,
+          "total_seconds": 0.2207634449005127
+        },
+        {
+          "iteration": 4,
+          "collection_seconds": 0.1699984073638916,
+          "learning_seconds": 0.04535341262817383,
+          "total_seconds": 0.21535181999206543
+        },
+        {
+          "iteration": 5,
+          "collection_seconds": 0.20594239234924316,
+          "learning_seconds": 0.04511833190917969,
+          "total_seconds": 0.25106072425842285
+        },
+        {
+          "iteration": 6,
+          "collection_seconds": 0.179945707321167,
+          "learning_seconds": 0.04801464080810547,
+          "total_seconds": 0.22796034812927246
+        },
+        {
+          "iteration": 7,
+          "collection_seconds": 0.19642353057861328,
+          "learning_seconds": 0.046128034591674805,
+          "total_seconds": 0.24255156517028809
+        },
+        {
+          "iteration": 8,
+          "collection_seconds": 0.16030478477478027,
+          "learning_seconds": 0.04763317108154297,
+          "total_seconds": 0.20793795585632324
+        },
+        {
+          "iteration": 9,
+          "collection_seconds": 0.19119787216186523,
+          "learning_seconds": 0.04518294334411621,
+          "total_seconds": 0.23638081550598145
+        },
+        {
+          "iteration": 10,
+          "collection_seconds": 0.1712026596069336,
+          "learning_seconds": 0.046189308166503906,
+          "total_seconds": 0.2173919677734375
+        },
+        {
+          "iteration": 11,
+          "collection_seconds": 0.18903422355651855,
+          "learning_seconds": 0.04614758491516113,
+          "total_seconds": 0.2351818084716797
+        },
+        {
+          "iteration": 12,
+          "collection_seconds": 0.18464875221252441,
+          "learning_seconds": 0.0457913875579834,
+          "total_seconds": 0.2304401397705078
+        },
+        {
+          "iteration": 13,
+          "collection_seconds": 0.19713735580444336,
+          "learning_seconds": 0.046495914459228516,
+          "total_seconds": 0.24363327026367188
+        },
+        {
+          "iteration": 14,
+          "collection_seconds": 0.18985962867736816,
+          "learning_seconds": 0.04562830924987793,
+          "total_seconds": 0.2354879379272461
+        },
+        {
+          "iteration": 15,
+          "collection_seconds": 0.2031841278076172,
+          "learning_seconds": 0.0460209846496582,
+          "total_seconds": 0.2492051124572754
+        },
+        {
+          "iteration": 16,
+          "collection_seconds": 0.19408941268920898,
+          "learning_seconds": 0.04592156410217285,
+          "total_seconds": 0.24001097679138184
+        },
+        {
+          "iteration": 17,
+          "collection_seconds": 0.19179177284240723,
+          "learning_seconds": 0.04622936248779297,
+          "total_seconds": 0.2380211353302002
+        },
+        {
+          "iteration": 18,
+          "collection_seconds": 0.22926545143127441,
+          "learning_seconds": 0.04611396789550781,
+          "total_seconds": 0.2753794193267822
+        },
+        {
+          "iteration": 19,
+          "collection_seconds": 0.21164464950561523,
+          "learning_seconds": 0.04516029357910156,
+          "total_seconds": 0.2568049430847168
+        }
+      ],
+      "completed_iterations": 20,
+      "iteration_seconds": {
+        "mean": 0.24400418996810913,
+        "median": 0.23593437671661377,
+        "min": 0.19353508949279785,
+        "max": 0.4623298645019531,
+        "last_ten_mean": 0.24215567111968994,
+        "source": "TensorBoard Perf/collection_time + Perf/learning_time"
+      }
+    },
+    "isaacsim_g157": {
+      "run_directory": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/isaacsim_g157",
+      "num_envs": 64,
+      "requested_iterations": 20,
+      "exit_code": 0,
+      "process_timing": {
+        "elapsed_seconds": 47.23,
+        "max_rss_kib": 4083632,
+        "exit_code": 0
+      },
+      "actor_dim": 157,
+      "critic_dim": 286,
+      "stdout_iteration_seconds": [
+        1.82,
+        1.63,
+        1.62,
+        1.67,
+        1.64,
+        1.64,
+        1.69,
+        1.64,
+        1.66,
+        1.66,
+        1.66,
+        1.68,
+        1.65,
+        1.7,
+        1.66,
+        1.69,
+        1.65,
+        1.65,
+        1.67,
+        1.66
+      ],
+      "checkpoints": [
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/isaacsim_g157/training/model_0.pt",
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/isaacsim_g157/training/model_19.pt"
+      ],
+      "iterations": [
+        {
+          "iteration": 0,
+          "collection_seconds": 1.6675901412963867,
+          "learning_seconds": 0.15587687492370605,
+          "total_seconds": 1.8234670162200928
+        },
+        {
+          "iteration": 1,
+          "collection_seconds": 1.5853590965270996,
+          "learning_seconds": 0.045029401779174805,
+          "total_seconds": 1.6303884983062744
+        },
+        {
+          "iteration": 2,
+          "collection_seconds": 1.5760526657104492,
+          "learning_seconds": 0.045412540435791016,
+          "total_seconds": 1.6214652061462402
+        },
+        {
+          "iteration": 3,
+          "collection_seconds": 1.6228666305541992,
+          "learning_seconds": 0.04564523696899414,
+          "total_seconds": 1.6685118675231934
+        },
+        {
+          "iteration": 4,
+          "collection_seconds": 1.5941917896270752,
+          "learning_seconds": 0.046613216400146484,
+          "total_seconds": 1.6408050060272217
+        },
+        {
+          "iteration": 5,
+          "collection_seconds": 1.5911922454833984,
+          "learning_seconds": 0.0476231575012207,
+          "total_seconds": 1.6388154029846191
+        },
+        {
+          "iteration": 6,
+          "collection_seconds": 1.640683889389038,
+          "learning_seconds": 0.04583430290222168,
+          "total_seconds": 1.6865181922912598
+        },
+        {
+          "iteration": 7,
+          "collection_seconds": 1.5939521789550781,
+          "learning_seconds": 0.04538369178771973,
+          "total_seconds": 1.6393358707427979
+        },
+        {
+          "iteration": 8,
+          "collection_seconds": 1.6125385761260986,
+          "learning_seconds": 0.045340538024902344,
+          "total_seconds": 1.657879114151001
+        },
+        {
+          "iteration": 9,
+          "collection_seconds": 1.6102323532104492,
+          "learning_seconds": 0.04546976089477539,
+          "total_seconds": 1.6557021141052246
+        },
+        {
+          "iteration": 10,
+          "collection_seconds": 1.6156420707702637,
+          "learning_seconds": 0.0453798770904541,
+          "total_seconds": 1.6610219478607178
+        },
+        {
+          "iteration": 11,
+          "collection_seconds": 1.6327056884765625,
+          "learning_seconds": 0.045714616775512695,
+          "total_seconds": 1.6784203052520752
+        },
+        {
+          "iteration": 12,
+          "collection_seconds": 1.6055598258972168,
+          "learning_seconds": 0.045929670333862305,
+          "total_seconds": 1.651489496231079
+        },
+        {
+          "iteration": 13,
+          "collection_seconds": 1.6500654220581055,
+          "learning_seconds": 0.045180320739746094,
+          "total_seconds": 1.6952457427978516
+        },
+        {
+          "iteration": 14,
+          "collection_seconds": 1.6111342906951904,
+          "learning_seconds": 0.04561424255371094,
+          "total_seconds": 1.6567485332489014
+        },
+        {
+          "iteration": 15,
+          "collection_seconds": 1.6451671123504639,
+          "learning_seconds": 0.0455937385559082,
+          "total_seconds": 1.690760850906372
+        },
+        {
+          "iteration": 16,
+          "collection_seconds": 1.588550090789795,
+          "learning_seconds": 0.059938907623291016,
+          "total_seconds": 1.648488998413086
+        },
+        {
+          "iteration": 17,
+          "collection_seconds": 1.6071369647979736,
+          "learning_seconds": 0.04700636863708496,
+          "total_seconds": 1.6541433334350586
+        },
+        {
+          "iteration": 18,
+          "collection_seconds": 1.6216707229614258,
+          "learning_seconds": 0.045925140380859375,
+          "total_seconds": 1.6675958633422852
+        },
+        {
+          "iteration": 19,
+          "collection_seconds": 1.6113042831420898,
+          "learning_seconds": 0.04684329032897949,
+          "total_seconds": 1.6581475734710693
+        }
+      ],
+      "completed_iterations": 20,
+      "iteration_seconds": {
+        "mean": 1.666247546672821,
+        "median": 1.6573138236999512,
+        "min": 1.6214652061462402,
+        "max": 1.8234670162200928,
+        "last_ten_mean": 1.6662062644958495,
+        "source": "TensorBoard Perf/collection_time + Perf/learning_time"
+      }
+    },
+    "isaacsim_mimic": {
+      "run_directory": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/isaacsim_mimic",
+      "num_envs": 64,
+      "requested_iterations": 20,
+      "exit_code": 0,
+      "process_timing": {
+        "elapsed_seconds": 47.85,
+        "max_rss_kib": 4093024,
+        "exit_code": 0
+      },
+      "actor_dim": 839,
+      "critic_dim": 286,
+      "stdout_iteration_seconds": [
+        1.88,
+        1.66,
+        1.65,
+        1.7,
+        1.67,
+        1.69,
+        1.7,
+        1.7,
+        1.71,
+        1.69,
+        1.68,
+        1.7,
+        1.7,
+        1.69,
+        1.69,
+        1.67,
+        1.71,
+        1.71,
+        1.68,
+        1.71
+      ],
+      "checkpoints": [
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/isaacsim_mimic/training/model_0.pt",
+        "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/isaacsim_mimic/training/model_19.pt"
+      ],
+      "iterations": [
+        {
+          "iteration": 0,
+          "collection_seconds": 1.7231817245483398,
+          "learning_seconds": 0.15507221221923828,
+          "total_seconds": 1.8782539367675781
+        },
+        {
+          "iteration": 1,
+          "collection_seconds": 1.6179170608520508,
+          "learning_seconds": 0.045805931091308594,
+          "total_seconds": 1.6637229919433594
+        },
+        {
+          "iteration": 2,
+          "collection_seconds": 1.6083557605743408,
+          "learning_seconds": 0.046288490295410156,
+          "total_seconds": 1.654644250869751
+        },
+        {
+          "iteration": 3,
+          "collection_seconds": 1.6556673049926758,
+          "learning_seconds": 0.045758962631225586,
+          "total_seconds": 1.7014262676239014
+        },
+        {
+          "iteration": 4,
+          "collection_seconds": 1.6286883354187012,
+          "learning_seconds": 0.0458979606628418,
+          "total_seconds": 1.674586296081543
+        },
+        {
+          "iteration": 5,
+          "collection_seconds": 1.6406192779541016,
+          "learning_seconds": 0.045404672622680664,
+          "total_seconds": 1.6860239505767822
+        },
+        {
+          "iteration": 6,
+          "collection_seconds": 1.6501274108886719,
+          "learning_seconds": 0.04546952247619629,
+          "total_seconds": 1.6955969333648682
+        },
+        {
+          "iteration": 7,
+          "collection_seconds": 1.6497647762298584,
+          "learning_seconds": 0.045410871505737305,
+          "total_seconds": 1.6951756477355957
+        },
+        {
+          "iteration": 8,
+          "collection_seconds": 1.6663753986358643,
+          "learning_seconds": 0.04570150375366211,
+          "total_seconds": 1.7120769023895264
+        },
+        {
+          "iteration": 9,
+          "collection_seconds": 1.6463415622711182,
+          "learning_seconds": 0.04526352882385254,
+          "total_seconds": 1.6916050910949707
+        },
+        {
+          "iteration": 10,
+          "collection_seconds": 1.6330134868621826,
+          "learning_seconds": 0.045554161071777344,
+          "total_seconds": 1.67856764793396
+        },
+        {
+          "iteration": 11,
+          "collection_seconds": 1.6505963802337646,
+          "learning_seconds": 0.045693159103393555,
+          "total_seconds": 1.6962895393371582
+        },
+        {
+          "iteration": 12,
+          "collection_seconds": 1.6496009826660156,
+          "learning_seconds": 0.04568886756896973,
+          "total_seconds": 1.6952898502349854
+        },
+        {
+          "iteration": 13,
+          "collection_seconds": 1.6444079875946045,
+          "learning_seconds": 0.046285390853881836,
+          "total_seconds": 1.6906933784484863
+        },
+        {
+          "iteration": 14,
+          "collection_seconds": 1.6429295539855957,
+          "learning_seconds": 0.046386003494262695,
+          "total_seconds": 1.6893155574798584
+        },
+        {
+          "iteration": 15,
+          "collection_seconds": 1.6254513263702393,
+          "learning_seconds": 0.04655909538269043,
+          "total_seconds": 1.6720104217529297
+        },
+        {
+          "iteration": 16,
+          "collection_seconds": 1.660369634628296,
+          "learning_seconds": 0.04629349708557129,
+          "total_seconds": 1.7066631317138672
+        },
+        {
+          "iteration": 17,
+          "collection_seconds": 1.6629657745361328,
+          "learning_seconds": 0.04555797576904297,
+          "total_seconds": 1.7085237503051758
+        },
+        {
+          "iteration": 18,
+          "collection_seconds": 1.6355738639831543,
+          "learning_seconds": 0.04650235176086426,
+          "total_seconds": 1.6820762157440186
+        },
+        {
+          "iteration": 19,
+          "collection_seconds": 1.6591811180114746,
+          "learning_seconds": 0.04654693603515625,
+          "total_seconds": 1.7057280540466309
+        }
+      ],
+      "completed_iterations": 20,
+      "iteration_seconds": {
+        "mean": 1.6989134907722474,
+        "median": 1.6933903694152832,
+        "min": 1.654644250869751,
+        "max": 1.8782539367675781,
+        "last_ten_mean": 1.692515754699707,
+        "source": "TensorBoard Perf/collection_time + Perf/learning_time"
+      }
+    }
+  },
+  "mimic_over_g157_mean_iteration_ratio": {
+    "genesis": 1.0406272604908715,
+    "motrix": 1.1524946457579883,
+    "isaacsim": 1.0196044964415125
+  },
+  "code_head": "ab032cbf53ec19676d6657c59deb008e802f3021"
+}

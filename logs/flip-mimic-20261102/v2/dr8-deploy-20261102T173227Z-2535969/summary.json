@@ -1,0 +1,257 @@
+{
+  "observed_head": "ab032cbf53ec19676d6657c59deb008e802f3021",
+  "checkpoint": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/single-smokes-20261102T172829Z-2532307/genesis_mimic/training/model_19.pt",
+  "obs_dim": 839,
+  "original_reference_byte_identical": true,
+  "reference_sha256": "bd6785de42e569deb0f680057c0ff62449d3d99058e3c0c1ce437c373e8b604d",
+  "reference_frames": 225,
+  "goldens": {
+    "nominal": {
+      "steps": 224,
+      "recorded_autoresets": 0,
+      "reset_indices": [
+        0
+      ],
+      "reset_segments_with_three_following_steps": []
+    },
+    "autoreset": {
+      "steps": 100,
+      "recorded_autoresets": 4,
+      "reset_indices": [
+        0,
+        24,
+        48,
+        72,
+        96
+      ],
+      "reset_segments_with_three_following_steps": [
+        24,
+        48,
+        72,
+        96
+      ]
+    }
+  },
+  "saved_training_scope": "section 8.4: initial joint angles and linear push",
+  "deploy_tests": {
+    "tests": 88,
+    "passed": 86,
+    "skipped": 2,
+    "failed": 0,
+    "parity_cases": 5,
+    "skip_reasons": [
+      "The pelvis-based mimic actor does not observe torso orientation",
+      "The pelvis-based mimic actor does not observe torso orientation"
+    ]
+  },
+  "observation_errors": [
+    {
+      "term": "bundle/command",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "bundle/motion_anchor_ori_b",
+      "max_abs_error": 1.2665987e-07
+    },
+    {
+      "term": "bundle/base_ang_vel",
+      "max_abs_error": 2.38418579e-07
+    },
+    {
+      "term": "bundle/joint_pos",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "bundle/joint_vel",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "bundle/actions",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_flip_tracking-bundle/command",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_flip_tracking-bundle/motion_anchor_ori_b",
+      "max_abs_error": 4.76837158e-07
+    },
+    {
+      "term": "g1_flip_tracking-bundle/base_ang_vel",
+      "max_abs_error": 9.53674316e-07
+    },
+    {
+      "term": "g1_flip_tracking-bundle/joint_pos",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_flip_tracking-bundle/joint_vel",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_flip_tracking-bundle/actions",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_flip_tracking-bundle/projected_gravity",
+      "max_abs_error": 1.41561031e-07
+    },
+    {
+      "term": "g1_motion_tracking_deploy-bundle/command",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_motion_tracking_deploy-bundle/motion_anchor_ori_b",
+      "max_abs_error": 3.57627869e-07
+    },
+    {
+      "term": "g1_motion_tracking_deploy-bundle/base_ang_vel",
+      "max_abs_error": 4.76837158e-07
+    },
+    {
+      "term": "g1_motion_tracking_deploy-bundle/joint_pos",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_motion_tracking_deploy-bundle/joint_vel",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_motion_tracking_deploy-bundle/actions",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "g1_motion_tracking_deploy-bundle/projected_gravity",
+      "max_abs_error": 1.78813934e-07
+    },
+    {
+      "term": "mimic-839-bundle/ref_joint_pos_future",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/ref_root_ori_future_b",
+      "max_abs_error": 3.57627869e-07
+    },
+    {
+      "term": "mimic-839-bundle/ref_root_pos_future_local",
+      "max_abs_error": 2.23517418e-08
+    },
+    {
+      "term": "mimic-839-bundle/root_ang_vel_history",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/projected_gravity_history",
+      "max_abs_error": 1.34110451e-07
+    },
+    {
+      "term": "mimic-839-bundle/joint_pos_history",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/joint_vel_history",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/prev_actions",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/ref_joint_pos_future",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/ref_root_ori_future_b",
+      "max_abs_error": 1.60187483e-07
+    },
+    {
+      "term": "mimic-839-bundle/ref_root_pos_future_local",
+      "max_abs_error": 2.32830644e-10
+    },
+    {
+      "term": "mimic-839-bundle/root_ang_vel_history",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/projected_gravity_history",
+      "max_abs_error": 1.49011612e-08
+    },
+    {
+      "term": "mimic-839-bundle/joint_pos_history",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/joint_vel_history",
+      "max_abs_error": 0.0
+    },
+    {
+      "term": "mimic-839-bundle/prev_actions",
+      "max_abs_error": 0.0
+    }
+  ],
+  "actor_errors": [
+    {
+      "bundle": "bundle",
+      "max_abs_error": 5.7220459e-06
+    },
+    {
+      "bundle": "g1_flip_tracking-bundle",
+      "max_abs_error": 1.37090683e-06
+    },
+    {
+      "bundle": "g1_motion_tracking_deploy-bundle",
+      "max_abs_error": 3.27825546e-07
+    },
+    {
+      "bundle": "mimic-839-bundle",
+      "max_abs_error": 1.1920929e-06
+    },
+    {
+      "bundle": "mimic-839-bundle",
+      "max_abs_error": 3.57627869e-07
+    }
+  ],
+  "sim2sim": {
+    "task": "G1FlipTracking",
+    "checkpoint_sha256": "cf0f51b08586eddca0b18192c94654c9676660b5981951499b4cb5be04d5ab43",
+    "obs_dim": 839,
+    "policy_steps": 224,
+    "clip_frames": 225,
+    "completed": true,
+    "final_mode": "passive",
+    "events": [
+      {
+        "time": 0.0,
+        "mode": "fixstand",
+        "reason": "operator"
+      },
+      {
+        "time": 0.0,
+        "mode": "mimic",
+        "reason": "start at frame 0 from fixstand (joint error 0.000)"
+      },
+      {
+        "time": 4.479999999999927,
+        "mode": "passive",
+        "reason": "clip end at frame 224"
+      }
+    ],
+    "joint_rms_clip_rad": 0.49746847036883046,
+    "min_pelvis_z_clip_m": 0.09681547239429845,
+    "min_pelvis_z_hold_m": 0.12993792730226275,
+    "final_pelvis_z_m": 0.12993792730226275,
+    "max_tilt_hold_rad": 1.634827883763047,
+    "final_tilt_rad": 1.634827883763047,
+    "standing_at_end": false,
+    "model": "/home/wsm/wang-sm/UniDR-flip-mimic/src/unilab/assets/robots/g1/scene_flat.xml",
+    "dt": 0.005,
+    "actuation": "position",
+    "self_collision": false,
+    "clip_targets": false,
+    "hold_s": 0.0,
+    "view": "front",
+    "video": "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/dr8-deploy-20261102T173227Z-2535969/sim2sim/front-reference.mp4",
+    "video_frames": 225
+  }
+}

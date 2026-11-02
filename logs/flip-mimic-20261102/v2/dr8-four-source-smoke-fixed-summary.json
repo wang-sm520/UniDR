@@ -1,0 +1,135 @@
+{
+  "status": "passed",
+  "code_head": "6b64372421889387294319929640901d2654fe89",
+  "shared_owner_sha256": "9445deee26534ceb3c60679117c83d1edde22a0da20b8f9799c8e36f6d304181",
+  "process": {
+    "elapsed_seconds": 23.66,
+    "max_rss_kib": 6486280,
+    "exit_code": 0
+  },
+  "num_envs_per_source": 2,
+  "num_sources": 4,
+  "num_steps_per_env": 24,
+  "completed_iterations": 2,
+  "observation_dimensions": {
+    "actor": 839,
+    "critic": 286
+  },
+  "observation_dtype": "float32",
+  "dtype_evidence": "Successful reset/step across all sources passed SynchronousEnv._observations/_array strict np.float32 validation (synchronous_env.py:336-349) and float32 PPO rollout validation.",
+  "iterations": [
+    {
+      "iteration": 0,
+      "collection_seconds": 2.2995245456695557,
+      "learning_seconds": 0.12671802937984467,
+      "total_seconds": 2.4262425750494003,
+      "transitions_per_second": 79.0
+    },
+    {
+      "iteration": 1,
+      "collection_seconds": 2.0518548488616943,
+      "learning_seconds": 0.048373032361269,
+      "total_seconds": 2.1002278812229633,
+      "transitions_per_second": 91.0
+    }
+  ],
+  "sources": {
+    "isaacsim": {
+      "transitions_each_iteration": [
+        {
+          "iteration": 0,
+          "value": 48.0
+        },
+        {
+          "iteration": 1,
+          "value": 48.0
+        }
+      ],
+      "total_transitions": 96.0,
+      "env_step_seconds_each_iteration": [
+        {
+          "iteration": 0,
+          "value": 1.9984068870544434
+        },
+        {
+          "iteration": 1,
+          "value": 1.938384771347046
+        }
+      ]
+    },
+    "isaacgym": {
+      "transitions_each_iteration": [
+        {
+          "iteration": 0,
+          "value": 48.0
+        },
+        {
+          "iteration": 1,
+          "value": 48.0
+        }
+      ],
+      "total_transitions": 96.0,
+      "env_step_seconds_each_iteration": [
+        {
+          "iteration": 0,
+          "value": 1.4282290935516357
+        },
+        {
+          "iteration": 1,
+          "value": 1.4058072566986084
+        }
+      ]
+    },
+    "genesis": {
+      "transitions_each_iteration": [
+        {
+          "iteration": 0,
+          "value": 48.0
+        },
+        {
+          "iteration": 1,
+          "value": 48.0
+        }
+      ],
+      "total_transitions": 96.0,
+      "env_step_seconds_each_iteration": [
+        {
+          "iteration": 0,
+          "value": 0.9654261469841003
+        },
+        {
+          "iteration": 1,
+          "value": 0.9108314514160156
+        }
+      ]
+    },
+    "motrix": {
+      "transitions_each_iteration": [
+        {
+          "iteration": 0,
+          "value": 48.0
+        },
+        {
+          "iteration": 1,
+          "value": 48.0
+        }
+      ],
+      "total_transitions": 96.0,
+      "env_step_seconds_each_iteration": [
+        {
+          "iteration": 0,
+          "value": 0.13678887486457825
+        },
+        {
+          "iteration": 1,
+          "value": 0.17463985085487366
+        }
+      ]
+    }
+  },
+  "checkpoints": [
+    "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/dr8-four-source-smoke-fixed/model_0.pt",
+    "/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-20261102/v2/dr8-four-source-smoke-fixed/model_1.pt"
+  ],
+  "total_transitions": 384.0
+}
