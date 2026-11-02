@@ -121,3 +121,53 @@ GPU 任务显式 `CUDA_VISIBLE_DEVICES=0`。只跑 smoke，不启动正式训练
 先完成 7.1（单独 commit，含更新后的第 3 节测试），重跑 owner diff（应仍只有 actor + reward 差异）与相关测试，
 再在工作树里已有的第 4 节未提交改动基础上继续（部署端按新语义实现），然后第 5、6 节。
 VERIFY 中新增「v2 追加」一节写明以上变更及原因。
+
+## 8. 追加（用户 2026-11-03 决定）：初始状态 DR + 随机 push；参数 DR 严禁
+
+原则：simulator DR 是为了弥补仿真动力学不真实，所以**不做任何与仿真器强相关的参数 DR**
+（摩擦、质量、质心、重力、kp/kd、armature、编码器/零位偏置、执行器参数等，一律不加，也不改 `vendor/unisim`）。
+只加两类“状态扰动”，并且**只在 mimic owner 中开启**（g157 及其他旧 owner 不变）：
+
+### 8.1 初始状态扰动（`unidr_mimic.yaml` 的 `env.commands.motion.params`，使用已有字段，不加代码）
+
+- `pose_range`: x/y ±0.05, z ±0.01, roll/pitch/yaw ±0.1
+- `velocity_range`: x/y/z ±0.2, roll/pitch/yaw ±0.5
+- `joint_position_range`: [-0.1, 0.1]
+- 采样仍是 g157 的 `sampling_mode: start`、参考仍是原 225 帧 npz；不加 `joint_velocity_range`（已随 `abd8bb0` 撤回，不要恢复）。
+
+### 8.2 随机 push（`env.events.push_robot`）
+
+```yaml
+push_robot:
+  func: unilab.envs.mdp.push_by_setting_velocity
+  mode: interval
+  interval_range_s: [1.0, 3.0]   # 每个 env 独立计时，reset 时重采
+  is_global_time: false
+  params:
+    velocity_range:
+      x: [-0.2, 0.2]
+      y: [-0.2, 0.2]
+      z: [-0.1, 0.1]
+      roll: [0.0, 0.0]
+      pitch: [0.0, 0.0]
+      yaw: [0.0, 0.0]
+```
+
+- 只做线速度 push：四个训练后端（Isaac Sim / Isaac Gym 经 IPC、Genesis、Motrix）都声明了
+  `supports_interval_body_velocity_delta`；角速度 delta 只有 MuJoCo 支持，**不加角速度、不改 vendor 补能力**。
+- 间隔取 1–3 s（不是 MimicLite 的 4–6 s）：后空翻片段 4.5 s，4–6 s 的间隔基本只会在落地后触发。
+- 四个后端的 owner（`unidr_{isaacsim,isaacgym,genesis,motrix}_mimic.yaml`、单源 `*_mimic.yaml`）都不得把
+  `push_robot` 置 null；如果某后端构造时报不支持，停下来写清楚原因，**不允许静默跳过**。
+
+### 8.3 验收（写入 `logs/flip-mimic-20261102/v2/dr8/`）
+
+1. owner diff：重跑第 2 节脚本，允许差异在原来基础上**只新增** `env.commands.motion.params.{pose_range,velocity_range,joint_position_range}`
+   和 `env.events.push_robot`（逐条列出）。不允许出现任何其他 events（尤其摩擦/质量/COM/bias）。另外打印 mimic owner 解析后
+   完整的 `env.events` 字典，确认只有 g157 原有项 + `push_robot`（若 g157 原本就有 reset 类事件，逐条列出并说明来源）。
+2. 四个后端各自读回证明生效（小环境数即可，可用 smoke 跑或单独脚本）：
+   - 初始扰动：reset 后根位置/姿态/速度、关节角相对参考第 0 帧的偏差分布在设定范围内且不全为 0；
+   - push：push 触发前后根线速度的变化量落在 x/y ±0.2、z ±0.1 内且非零，间隔分布在 1–3 s。
+   输出一张表：项目 × 后端 → 生效 / 报错（附数字）。
+3. 然后继续原第 5、6 节的 smoke 与交付（smoke 即在带 8.1/8.2 的 owner 上跑；导出/parity 不受影响，但要用新 owner 重新导出一次）。
+
+完成第 8 节后单独 commit，VERIFY 增加「v2 追加：第 8 节」。
