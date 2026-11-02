@@ -39,7 +39,10 @@ def analyze(run_path: Path, bridge_path: Path | None = None) -> dict:
     if out["policy_steps"] == 0:
         return out
     frame = log["frame"].astype(int)
-    err = log["joint_pos"][1:] - bundle.reference.joint_pos[frame[1:]]
+    # Frames past the clip are a --hold of its last frame; joint RMS covers the clip only.
+    n_clip = bundle.reference.num_frames
+    in_clip = (frame >= 1) & (frame < n_clip)
+    err = log["joint_pos"][in_clip] - bundle.reference.joint_pos[frame[in_clip]]
     tilt = np.array([tilt_angle(q) for q in log["pelvis_quat"]])
     out.update(
         frames=[int(frame[0]), int(frame[-1])],

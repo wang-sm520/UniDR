@@ -64,6 +64,7 @@ def simulate(args):
         end_mode="passive",
         align_heading=True,
         max_tilt=None if args.max_tilt <= 0 else args.max_tilt,
+        clip_targets=args.clip_targets,
     )
     controller = MotionController(bundle, OnnxPolicy(bundle), config)
     controller.tick(robot.state(0.0), 0.0)
@@ -173,6 +174,7 @@ def main() -> int:
     p.add_argument("--hold", type=float, default=3.0, help="seconds of the last frame")
     p.add_argument("--max-tilt", type=float, default=0.0, help="rad; <= 0 disables")
     p.add_argument("--self-collision", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--clip-targets", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--view", choices=("front", "side"), default="front")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
@@ -186,6 +188,7 @@ def main() -> int:
         dt=args.dt,
         actuation=args.actuation,
         self_collision=args.self_collision,
+        clip_targets=args.clip_targets,
         hold_s=args.hold,
         view=args.view,
     )

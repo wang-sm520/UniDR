@@ -53,6 +53,10 @@ class ControllerConfig:
     max_tilt: float | None = 1.0
     max_start_tilt: float = 0.35  # rad
     max_start_joint_error: float = 0.3  # rad, robot vs clip start pose before MIMIC
+    # PD targets are sent as the policy computed them, like UniLab training: flip policies
+    # command targets beyond the joint limits to get peak torque. Clipping to the soft limits
+    # changes that behaviour (the flip then under-rotates); kept only as an explicit opt-in.
+    clip_targets: bool = False
     state_timeout: float = 0.1  # s
     fixstand_kp: np.ndarray = field(default_factory=lambda: FIXSTAND_KP.copy())
     fixstand_kd: np.ndarray = field(default_factory=lambda: FIXSTAND_KD.copy())
@@ -196,7 +200,8 @@ class MotionController:
         if not np.isfinite(action).all():
             raise FloatingPointError("policy produced non-finite actions")
         target = self.bundle.action_scale * action + self.bundle.action_offset
-        target = np.clip(target, self.bundle.joint_limits[:, 0], self.bundle.joint_limits[:, 1])
+        if self.config.clip_targets:
+            target = np.clip(target, self.bundle.joint_limits[:, 0], self.bundle.joint_limits[:, 1])
         self.log.add(
             time=now,
             frame=self._frame,

@@ -65,6 +65,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-align-heading", action="store_true")
     p.add_argument("--hold", type=float, default=None, help="append S s of the last frame")
     p.add_argument(
+        "--prehold",
+        type=float,
+        default=None,
+        help="prepend S s of frame 0: start MIMIC on the gantry, lower it while the policy "
+        "holds the start pose, then the clip begins (needed for the flip start pose)",
+    )
+    p.add_argument(
         "--max-tilt",
         type=float,
         default=1.0,
@@ -75,7 +82,10 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     bundle = load_bundle(
-        args.bundle, settle=tuple(args.settle) if args.settle else None, hold=args.hold
+        args.bundle,
+        settle=tuple(args.settle) if args.settle else None,
+        hold=args.hold,
+        prehold=args.prehold,
     )
     config = ControllerConfig(
         tick_dt=args.tick_dt,

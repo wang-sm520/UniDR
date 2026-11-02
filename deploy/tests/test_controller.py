@@ -103,13 +103,18 @@ def test_faults_drop_to_passive(bundle, fault):
     assert np.all(cmd.kp == 0)
 
 
-def test_targets_clipped_to_joint_limits(bundle):
-    ctrl = _controller(bundle, FakePolicy(1e3))
-    ctrl.request("stand")
-    t, _ = _run(ctrl, bundle, 0.0, 1.0)
-    ctrl.request("start")
-    _, cmd = _run(ctrl, bundle, t, t + 0.01)
-    assert np.allclose(cmd.q, bundle.joint_limits[:, 1])
+def test_targets_follow_policy_beyond_limits_by_default(bundle):
+    """Like UniLab training, targets are not clipped unless explicitly requested."""
+    for clip, expected in (
+        (False, bundle.action_scale * 1e3 + bundle.action_offset),
+        (True, bundle.joint_limits[:, 1]),
+    ):
+        ctrl = _controller(bundle, FakePolicy(1e3), clip_targets=clip)
+        ctrl.request("stand")
+        t, _ = _run(ctrl, bundle, 0.0, 1.0)
+        ctrl.request("start")
+        _, cmd = _run(ctrl, bundle, t, t + 0.01)
+        assert np.allclose(cmd.q, expected)
 
 
 def test_remote_roundtrip():

@@ -217,3 +217,86 @@ air-5090 的 venv 无 Isaac Sim/Gym，GPU 被另一训练占用约 29 GB、利�
 | air-5090 | `unidr-g157-flip-motrix-20261101` | Motrix 单源 4096 环境 10000 轮 | `~/wang-sm/UniDR-g157/logs/real-deploy-20261101-air/motrix-g157-10000/` |
 
 三者预算同为 10000 轮、每轮 4096×24 个样本；Genesis 单源为续训（恢复优化器与 normalizer，重新开始回合）。
+
+### 5090 能力边界与调整（2026-11-01 23:00）
+
+用户暂停了 air-5090 上的 airdreamer 训练以释放显存。四源冒烟在 5090 上失败：Isaac Gym 工作进程报
+`CUDA error: no kernel image is available`。原因：Isaac Gym 只支持 Python 3.8，其环境 `hsgym` 的 PyTorch 2.4.1+cu121
+只含 sm_50–sm_90，RTX 5090 为 sm_120（需要 CUDA 12.8 的构建，Python 3.8 没有）。因此含 Isaac Gym 的实验只能在 3090 运行；
+Isaac Sim 在 5090 正常（worker 通过 `UNISIM_ISAACSIM_HOME=~/.cache/unisim/isaacsim-atec51` 指向已有的
+`atec_isaac51` 环境，Isaac Sim 5.1.0 / IsaacLab 0.54.2，与 3090 相同；原 `~/.cache/unisim/isaacsim` 未改）。
+
+调整：四源继续在 3090；5090 新增 Isaac Sim 单源 157 维 10000 轮（`isaacsim_g157.yaml`，提交 `cc9d3bc`，
+服务 `unidr-g157-flip-isaacsim-20261101`，输出 `logs/real-deploy-20261101-air/isaacsim-g157-10000/`）。
+冒烟 64 环境 × 2 轮通过并可导出。
+
+### 调度调整与监控（2026-11-01 23:10）
+
+用户要求更多利用 5090。3090 上的 Genesis 续训在第 5295 轮停止，从 `model_5000.pt`（SHA-256 `5a1a292d…8546`，
+已逐字节拷到 air-5090）在 5090 续训到 10000（服务 `unidr-g157-flip-genesis-resume-20261101`，输出
+`logs/real-deploy-20261101-air/genesis-g157-resume/`）；3090 上 5000 之后的轮次弃用（`train-g157/flip-resume-10000-MOVED.md`）。
+Genesis 在 5090 冒烟通过。3090 只剩四源，速度由约 8.7 提升到约 6 s/轮。
+
+当前分配：3090 四源；air-5090 Motrix、Isaac Sim 单源与 Genesis 续训。两台机器各有只读状态脚本
+`unidr_status.sh`；本会话每 30 分钟（:07/:37）由 Sonnet 子代理只读检查并汇报，会话结束即失效，最长 7 天。
+
+### Genesis 单源 157 维 10000 轮结果（2026-11-02 约 02:10）
+
+air-5090 续训完成（`model_9999.pt`，服务退出码 0）。air-5090 导出与金标准（`postprocess_air.sh`），复制到 3090
+`logs/real-deploy-20261031/from-air/genesis-g157-resume/` 后对拍 30 项通过、录像。MuJoCo 闭环：自碰撞开/关
+片段关节 RMS 0.685/0.681 rad，骨盆最低 0.195/0.163 m，结束倾角 1.43/1.33 rad，未站立；与 5000 轮（0.72/0.69）几乎相同。
+画面：起跳高度明显低于参考，腾空不足、转体不足，后仰落地。
+
+### Motrix 单源 157 维 10000 轮结果（2026-11-02 约 05:40）
+
+air-5090 训练完成（`model_9999.pt`，退出码 0），导出与金标准后复制到 3090 `from-air/motrix-g157-10000/`，对拍 30 项通过。
+MuJoCo 闭环：自碰撞开/关片段关节 RMS 0.701/0.743 rad，骨盆最低 0.072/0.063 m，结束倾角 1.73/1.88 rad，未站立。
+画面：起跳与 Genesis 单源类似偏低，转体不足，落地后躺倒。
+
+### Isaac Sim 单源 157 维 10000 轮结果（2026-11-02 约 12:00）
+
+air-5090 训练完成（`model_9999.pt`，退出码 0），导出与金标准后复制到 3090 `from-air/isaacsim-g157-10000/`，对拍 30 项通过。
+MuJoCo 闭环：自碰撞开/关片段关节 RMS 0.770/0.787 rad，骨盆最低 0.072/0.089 m，结束倾角 1.83/2.09 rad，未站立。
+画面：腾空高度比 Genesis/Motrix 单源更接近参考，但转体不足，落地后躺倒。三个单源基线在 MuJoCo 中均未完成后空翻。
+
+### 四源 157 维 10000 轮结果（2026-11-02 约 15:30 完成）
+
+训练完成（`model_9999.pt`，退出码 0），systemd 后处理 `unidr-g157-four-postprocess-20261102` 全部成功：导出、金标准、对拍 30 项通过、视频。
+MuJoCo 闭环：
+- 自碰撞开：片段关节 RMS 0.343 rad（单源基线 0.685–0.770），完成转体并双脚落地、短暂站起，随后后仰倒地（骨盆最低 0.082 m，结束未站立）。
+- 自碰撞关：片段关节 RMS 0.680，转体不足后仰倒地，与单源基线相近。
+每种条件仅一次确定性回放，两种碰撞设置结果差别大，说明落地处于临界状态；需要多初态评测后才能下结论。
+
+## 更正：之前的 MuJoCo 视频受部署运行时目标角裁剪影响（2026-11-02）
+
+部署控制器把 PD 目标裁剪到 manifest 的软关节限位，UniLab 训练没有这个裁剪；后空翻策略在起跳时输出远超限位的目标
+（|action| 最大 14–75）来获得峰值力矩，裁剪后起跳力不足、转体不足。证据：UniLab 原生 MuJoCo 金标准中 Genesis 10000 与四源
+均落地站稳；`lockstep.py --unilab-imu-timing` 关闭裁剪后与金标准 224 步全程一致（观测 ≤ 4.6e-5、关节 ≤ 1.4e-6），开启裁剪则
+第 10–50 步开始偏离并倒地（`clip-diagnosis/`）。新增 `ControllerConfig.clip_targets`（默认仍为 True）与工具参数
+`--no-clip-targets`；此前带裁剪的单源/四源 MuJoCo 视频与指标作废。
+
+不裁剪重录（`noclip-videos/`，自碰撞开/关，片段关节 RMS）：
+
+| 模型 | 开 | 关 |
+|---|---|---|
+| Genesis 单源 5000 | 倒地，0.538 | 落地站稳，0.180 |
+| Genesis 单源 10000 | 落地站稳，0.184 | 落地站稳，0.151 |
+| Motrix 单源 10000 | 倒地，0.531 | 倒地，0.459 |
+| Isaac Sim 单源 10000 | 倒地，0.427 | 倒地，0.439 |
+| 四源 10000 | 落地站稳，0.118 | 落地站稳，0.109 |
+
+真机含义：策略依赖超出限位的目标角来出力，硬件上需要决定是否裁剪；更稳妥的是在训练中加入同样的动作/目标裁剪，使仿真与真机一致。
+
+## 不裁剪目标角、正面视频与起步方式（2026-11-02）
+
+用户决定：之后都不做目标角裁剪。`ControllerConfig.clip_targets` 默认改为 False（仅作显式选项），`run.py`、
+`sim2sim_video.py`、`lockstep.py` 默认不裁剪。正面视频（`front-videos/`）结论与侧面相同：四源与 Genesis 10000 落地站稳，
+Motrix/Isaac Sim 单源失败。
+
+真机式 DDS 流程（吊架 → FixStand → 放下 → 开始）中四源后空翻失败。离线定位（`start-sensitivity/`）：
+- 从参考第 0 帧姿态静止开始（无 FixStand）：四源与 Genesis 10000 都成功；
+- 放下吊架后用 FixStand 纯 PD 保持后空翻第 0 帧姿态：1–2 s 内倾倒（舞蹈第 0 帧姿态稳定，后空翻的不稳定）；
+- 吊架上提前启动策略、先保持第 0 帧 1–2 s（新增 `--prehold`）再开始：离线成功，但实时 DDS 中仍失败——刚性固定骨盆时策略
+  持续输出，关节误差从 0.13 增至约 1 rad，放下后摔倒。
+- 起步关节误差敏感性（`tools/start_noise.py`，各 10 次）：±0.05 rad 四源 9/10、Genesis 10/10；±0.1 rad 四源 5/10、Genesis 7/10。
+  后空翻训练配置的初始状态随机化全为 0（pose/velocity/joint 范围为 0）。

@@ -35,6 +35,7 @@ def run(
     settle=None,
     end_mode: str = "passive",
     tail: float = 0.0,
+    clip_targets: bool = False,
 ):
     bundle = load_bundle(bundle_dir, settle=settle)
     robot = SimRobot(model, actuation=actuation, timestep=dt)
@@ -46,6 +47,8 @@ def run(
         end_mode=end_mode,
         align_heading=align,
         end_duration=1.0,
+        clip_targets=clip_targets,
+        max_tilt=None,
     )
     controller = MotionController(bundle, OnnxPolicy(bundle), config)
     robot.command(controller.tick(robot.state(0.0, unilab_imu_timing=unilab_timing), 0.0))
@@ -87,6 +90,7 @@ def main() -> int:
         "--tail", type=float, default=0.0, help="seconds simulated after the clip/settle"
     )
     p.add_argument("--align-heading", action="store_true")
+    p.add_argument("--clip-targets", action="store_true", help="opt-in soft-limit clipping")
     p.add_argument(
         "--unilab-imu-timing", action="store_true", help="parity: UniLab post-step IMU/body timing"
     )
@@ -102,6 +106,7 @@ def main() -> int:
         align=args.align_heading,
         unilab_timing=args.unilab_imu_timing,
         settle=args.settle,
+        clip_targets=args.clip_targets,
         end_mode=args.end_mode,
         tail=args.tail,
     )
@@ -116,6 +121,7 @@ def main() -> int:
         dt=args.dt,
         actuation=args.actuation,
         unilab_imu_timing=args.unilab_imu_timing,
+        clip_targets=args.clip_targets,
         policy_steps=int(len(frames)),
         completed=bool(controller.completed),
         settle=args.settle,

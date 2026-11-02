@@ -129,6 +129,23 @@ class ReferenceMotion:
     def frame(self, k: int) -> int:
         return int(min(max(k, 0), self.num_frames - 1))
 
+    def with_prehold(self, seconds: float) -> ReferenceMotion:
+        """Prepend the first frame with zero velocity: the policy balances the start pose
+        (e.g. while the gantry is lowered) before the clip itself begins."""
+        n = int(round(seconds * self.fps))
+        if n < 1:
+            raise ValueError("prehold must cover at least one frame")
+        rep = lambda a: np.concatenate((np.repeat(a[:1], n, 0), a))  # noqa: E731
+        vel = np.concatenate((np.zeros((n, NUM_JOINTS)), self.joint_vel))
+        return ReferenceMotion(
+            self.fps,
+            rep(self.joint_pos),
+            vel,
+            rep(self.pelvis_quat),
+            rep(self.anchor_quat),
+            self.anchor_body_index,
+        )
+
     def with_hold(self, hold_seconds: float) -> ReferenceMotion:
         """Append the last frame with zero velocity (the policy keeps tracking the end pose)."""
         hold = int(round(hold_seconds * self.fps))
@@ -233,6 +250,7 @@ def load_bundle(
     verify_hashes: bool = True,
     settle: tuple[float, float] | None = None,
     hold: float | None = None,
+    prehold: float | None = None,
 ) -> PolicyBundle:
     """``settle=(blend_s, hold_s)`` appends ``ReferenceMotion.with_settle`` to the clip;
     ``hold=s`` appends the last frame (zero velocity) for ``s`` seconds."""
@@ -276,6 +294,8 @@ def load_bundle(
         reference = reference.with_settle(*settle)
     if hold is not None:
         reference = reference.with_hold(hold)
+    if prehold is not None:
+        reference = reference.with_prehold(prehold)
     if abs(reference.fps * control_dt - 1.0) > 1e-9:
         raise ValueError("Reference frame rate must equal the policy rate")
     return PolicyBundle(
