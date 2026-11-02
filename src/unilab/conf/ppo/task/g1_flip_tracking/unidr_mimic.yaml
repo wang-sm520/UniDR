@@ -1,0 +1,84 @@
+# @package _global_
+# Opt-in deployable 839-D actor. Existing owners retain their observation contract.
+defaults:
+  - /task/g1_flip_tracking/unidr
+  - _self_
+
+env:
+  commands:
+    motion:
+      params:
+        motion_file: motions/g1/flip_360_001__A304_leadin.npz
+  observations:
+    actor:
+      enable_corruption: true
+      terms:
+        command: null
+        motion_anchor_pos_b: null
+        motion_anchor_ori_b: null
+        base_lin_vel: null
+        base_ang_vel: null
+        joint_pos: null
+        joint_vel: null
+        actions: null
+        ref_joint_pos_future:
+          func: unilab.tasks.motion_tracking.common.mimic_observations.ref_joint_pos_future
+          params:
+            command_name: motion
+            future_steps: &future_steps [-8, -4, -2, 0, 1, 2, 3, 4]
+          noise:
+            _target_: unilab.managers._noise.GaussianNoiseCfg
+            std: 0.01
+        ref_root_ori_future_b:
+          func: unilab.tasks.motion_tracking.common.mimic_observations.ref_root_ori_future_b
+          params:
+            command_name: motion
+            future_steps: *future_steps
+          noise:
+            _target_: unilab.managers._noise.GaussianNoiseCfg
+            std: 0.02
+        ref_root_pos_future_local:
+          func: unilab.tasks.motion_tracking.common.mimic_observations.ref_root_pos_future_local
+          params:
+            command_name: motion
+            future_steps: *future_steps
+          noise:
+            _target_: unilab.managers._noise.GaussianNoiseCfg
+            std: 0.002
+        root_ang_vel_history:
+          func: unilab.envs.mdp.builtin_sensor
+          params: {sensor_name: pelvis_gyro}
+          history_lags: &history_lags [0, 1, 2, 3, 4, 8, 16]
+          noise:
+            _target_: unilab.managers._noise.GaussianNoiseCfg
+            std: 0.2
+        projected_gravity_history:
+          func: unilab.envs.mdp.projected_gravity
+          history_lags: *history_lags
+          noise:
+            _target_: unilab.managers._noise.NoiseModelWithAdditiveBiasCfg
+            noise_cfg:
+              _target_: unilab.managers._noise.GaussianNoiseCfg
+              std: 0.01
+            bias_noise_cfg:
+              _target_: unilab.managers._noise.GaussianNoiseCfg
+              std: 0.03
+              operation: abs
+        joint_pos_history:
+          func: unilab.tasks.motion_tracking.common.manager_terms.motion_joint_pos_rel
+          params: {command_name: motion}
+          history_lags: *history_lags
+          noise:
+            _target_: unilab.managers._noise.GaussianNoiseCfg
+            std: 0.01
+        joint_vel_history:
+          func: unilab.envs.mdp.joint_vel_rel
+          history_lags: *history_lags
+          noise:
+            _target_: unilab.managers._noise.GaussianNoiseCfg
+            std: 0.5
+        prev_actions:
+          func: unilab.envs.mdp.last_action
+          history_lags: [0, 1, 2]
+    critic:
+      enable_corruption: false

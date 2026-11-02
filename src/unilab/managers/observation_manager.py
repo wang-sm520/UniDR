@@ -68,6 +68,15 @@ class ObservationTermCfg(ManagerTermBaseCfg):
     history_length: int = 0
     """Number of past observations to keep in history. 0 = no history."""
 
+    history_lags: tuple[int, ...] | list[int] | None = None
+    """Optional control-step lags, returned in the supplied order (0 = current).
+
+    Allocates ``max(history_lags) + 1`` frames. ``history_length`` may be zero
+    (automatic) or that capacity. Each stored frame has already passed through
+    noise, clip and scale; reset fills every slot with one post-reset frame.
+    With None, the existing oldest-to-newest ``history_length`` order is retained.
+    """
+
     flatten_history_dim: bool = True
     """Whether to flatten the history dimension into observation.
 
@@ -176,9 +185,14 @@ class ObservationManager(ManagerBase):
             for index, (name, dims, term_cfg) in enumerate(obs_terms):
                 if term_cfg.history_length > 0 and term_cfg.flatten_history_dim:
                     # Flattened history: show (9,) ← 3×(3,)
-                    original_size = int(np.prod(dims)) // term_cfg.history_length
+                    history_count = (
+                        len(term_cfg.history_lags)
+                        if term_cfg.history_lags is not None
+                        else term_cfg.history_length
+                    )
+                    original_size = int(np.prod(dims)) // history_count
                     original_shape = (original_size,) if len(dims) == 1 else dims[1:]
-                    shape_str = f"{dims}  ← {term_cfg.history_length}×{original_shape}"
+                    shape_str = f"{dims}  ← {history_count}×{original_shape}"
                 else:
                     shape_str = str(tuple(dims))
                 table.add_row([index, name, shape_str])
@@ -507,10 +521,16 @@ class ObservationManager(ManagerBase):
                 else:
                     circular_buffer.backfill(obs, env_ids)
 
+                history = circular_buffer.buffer
+                if term_cfg.history_lags is not None:
+                    # CircularBuffer exposes oldest first; explicit lags expose
+                    # the configured order, e.g. [current, lag 1, lag 4].
+                    indices = term_cfg.history_length - 1 - np.asarray(term_cfg.history_lags)
+                    history = history[:, indices]
                 if term_cfg.flatten_history_dim:
-                    group_obs[term_name] = circular_buffer.buffer.reshape(self._env.num_envs, -1)
+                    group_obs[term_name] = history.reshape(self._env.num_envs, -1)
                 else:
-                    group_obs[term_name] = circular_buffer.buffer
+                    group_obs[term_name] = history
             else:
                 group_obs[term_name] = obs
 
@@ -661,6 +681,28 @@ class ObservationManager(ManagerBase):
                 if group_cfg.history_length is not None:
                     term_cfg.history_length = group_cfg.history_length
                     term_cfg.flatten_history_dim = group_cfg.flatten_history_dim
+                if term_cfg.history_lags is not None:
+                    lags = term_cfg.history_lags
+                    if (
+                        not isinstance(lags, (tuple, list))
+                        or not lags
+                        or any(
+                            isinstance(lag, bool) or not isinstance(lag, int) or lag < 0
+                            for lag in lags
+                        )
+                    ):
+                        raise ValueError(
+                            f"ObservationManager term '{group_name}/{term_name}' "
+                            "history_lags must be a non-empty sequence of non-negative integers."
+                        )
+                    capacity = max(lags) + 1
+                    if term_cfg.history_length not in (0, capacity):
+                        raise ValueError(
+                            f"ObservationManager term '{group_name}/{term_name}' "
+                            f"history_length must be 0 or {capacity} for history_lags={lags}."
+                        )
+                    term_cfg.history_lags = tuple(lags)
+                    term_cfg.history_length = capacity
                 self._group_obs_term_names[group_name].append(term_name)
                 self._group_obs_term_cfgs[group_name].append(term_cfg)
                 if hasattr(term_cfg.func, "reset") and callable(term_cfg.func.reset):
@@ -714,7 +756,12 @@ class ObservationManager(ManagerBase):
                         batch_size=self._env.num_envs,
                     )
                     old_dims = list(obs_dims)
-                    old_dims.insert(1, term_cfg.history_length)
+                    history_count = (
+                        len(term_cfg.history_lags)
+                        if term_cfg.history_lags is not None
+                        else term_cfg.history_length
+                    )
+                    old_dims.insert(1, history_count)
                     obs_dims = tuple(old_dims)
                     if term_cfg.flatten_history_dim:
                         obs_dims = (obs_dims[0], int(np.prod(obs_dims[1:])))

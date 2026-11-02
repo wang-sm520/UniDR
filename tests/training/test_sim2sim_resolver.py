@@ -146,6 +146,27 @@ def test_matching_manager_policy_io_contract_passes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("field", "source_value", "target_value"),
+    [
+        ("history_lags", [0, 1, 2, 3, 4, 8, 16], [16, 8, 4, 3, 2, 1, 0]),
+        ("history_lags", [0, 1, 2, 3, 4, 8, 16], [0, 1, 2, 3, 4, 8, 15]),
+        ("params.future_steps", [-8, -4, -2, 0, 1, 2, 3, 4], [-4, -8, -2, 0, 1, 2, 3, 4]),
+    ],
+)
+def test_mimic_window_changes_are_policy_io_contract_mismatches(
+    tmp_path: Path, field: str, source_value: list[int], target_value: list[int]
+) -> None:
+    path = f"env.observations.policy.terms.joint_pos.{field}"
+    source = _manager_cfg()
+    OmegaConf.update(source, path, source_value, merge=False)
+    _write_sidecar(tmp_path, extract_contract_snapshot(source))
+    target = OmegaConf.create(OmegaConf.to_container(source))
+    OmegaConf.update(target, path, target_value, merge=False)
+    with pytest.raises(CrossBackendIncompatibleError, match="env.observations"):
+        resolve_sim2sim_config(tmp_path, target)
+
+
+@pytest.mark.parametrize(
     ("path", "value"),
     [
         ("env.actions.joint_pos.scale", 0.5),

@@ -49,6 +49,31 @@ uv run --no-sync train --algo ppo --task g1_flip_tracking --sim genesis --profil
 日志/数字见 `logs/flip-mimic-20261102/leadin/verification.json`，
 图片为同目录 `frame_{000,025,050,075}.png`（正面与侧面）。
 
+### 2.2 新观测
+
+新增 `common/mimic_observations.py`，由观测 manager 的可选 `history_lags`
+管理非连续历史，旧 `history_length` 的 oldest-first 语义不变。共享新 owner
+`unidr_mimic.yaml` 在本阶段开始逐项配置，后续阶段继续补齐。
+真实 MuJoCo 环境 actor=839、critic=286，8 项按任务表顺序排列：
+232、48、24、21、21、203、203、87。critic 保留旧特权项，corruption=false。
+
+未来窗口按 `[-8,-4,-2,0,1,2,3,4]`，每个时间点的全部分量连续存放；
+超出当前 clip 时夹到该 clip 首末。根是 pelvis，不改变 critic/reward 的 torso 锚点。
+rot6d 是现有 UniLab 的 `[R00,R01,R10,R11,R20,R21]`。
+参考位置差只用参考 t 的 yaw，机器人当前姿态只用于未来参考姿态项。
+
+历史按 `[0,1,2,3,4,8,16]`（当前在前），容量17；动作历史为 `[0,1,2]`、容量3，
+保留 raw policy outputs。处理顺序 raw→noise→clip→scale→history。
+读取旧槽不重新采噪；reset 后以当前处理后的帧填满所有槽，raw action 填0。
+partial reset 只 backfill 指定行，不推进其他环境；重力 bias 每回合重采、固定至下一次reset。
+
+真实环境检查：`uv run --no-sync pytest -q tests/envs/test_flip_mimic.py`，
+1 passed，日志 `logs/flip-mimic-20261102/obs-integration.log`。
+额外运行 `uv run --no-sync pytest -q tests/managers/test_observation_history_lags.py tests/managers/test_observation_buffers_noise.py tests/managers/test_observation_partial_reset.py tests/tasks/test_mimic_observations.py tests/training/test_sim2sim_resolver.py`：
+95 passed，日志 `logs/flip-mimic-20261102/stage22-observation-tests.log`；
+覆盖未来窗口边界、pelvis/torso 区分、参考 yaw、历史噪声、bias、partial reset、raw action
+顺序与 Sim2sim 拒绝同维度不同 steps/lags。新增文件 ruff 通过。
+
 ## 待监督确认
 
 1. MimicLite `tasks/observations/common.py` 中部分 `noise_std` 实为均匀半径或
@@ -63,3 +88,9 @@ uv run --no-sync train --algo ppo --task g1_flip_tracking --sim genesis --profil
    关节速度跳变 0.581654 / 0.392323 rad/s；新段使用每个 body 的
    `compute_motion_velocities`，原段位姿和速度原样保留，末尾 50 帧速度为零。
    没有为了平滑速度而改动原片段。
+4. MimicLite 的历史噪声在新帧入库时加入，不在读出时重采；本实现相同。
+   其 reset 对 gyro 每个槽独立加噪、joint history 用无噪当前值、gravity 用单个
+   noisy current 填充。为复用已验证的 partial-reset 生命周期，本实现统一采用
+   当前 noisy frame 填满；无噪部署与训练严格相同。高斯与 additive gravity bias
+   按本任务要求，区别于上游球噪声/四元数偏差；其 rot6d 前两行也改为任务要求的
+   UniLab 前两列约定。以上差异均为显式选择。

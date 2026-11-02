@@ -35,7 +35,7 @@ WARNING_LIST: list[str] = [
 DENYLIST: list[str] = [
     "algo.obs_groups",
     "env.control_config.action_scale",
-    "env.observations",
+    "env.observations",  # Includes future_steps and history_lags order, not only output width.
     "env.actions",
     "env.policy_observation_group",
     "env.critic_observation_group",
