@@ -2,6 +2,8 @@
 
 States follow unitree_rl_lab: PASSIVE (damping) -> FIXSTAND (interpolate to the clip's
 first frame) -> MIMIC (policy at 50 Hz) -> END (stand interpolation or damping).
+With a locomotion policy, LOCO (stand/walk at zero command) can be entered from FIXSTAND or
+END, MIMIC can start directly from LOCO, and the clip can end back in LOCO.
 ``tick`` is called at the motor-command rate (500 Hz on hardware); the policy runs every
 ``control_dt / tick_dt`` ticks and the joint target is held in between, like the
 zero-order hold of the 200 Hz training simulator.
@@ -28,6 +30,7 @@ class Mode(str, Enum):
     FIXSTAND = "fixstand"
     MIMIC = "mimic"
     END = "end"
+    LOCO = "loco"
 
 
 @dataclass
@@ -45,7 +48,7 @@ class ControllerConfig:
     fixstand_duration: float = 3.0
     start_frame: int = 0
     end_frame: int | None = None  # last reference frame the policy tracks; None = clip end
-    end_mode: str = "stand"  # "stand" or "passive"
+    end_mode: str = "stand"  # "stand", "passive" or "loco" (needs a locomotion policy)
     end_duration: float = 2.0
     align_heading: bool = True
     # rad, unitree_rl_lab bad_orientation. None disables it: a flip passes through
@@ -69,8 +72,8 @@ class ControllerConfig:
         end = last if self.end_frame is None else self.end_frame
         if not 0 <= self.start_frame < end <= last:
             raise ValueError(f"Need 0 <= start_frame < end_frame <= {last}")
-        if self.end_mode not in ("stand", "passive"):
-            raise ValueError("end_mode must be 'stand' or 'passive'")
+        if self.end_mode not in ("stand", "passive", "loco"):
+            raise ValueError("end_mode must be 'stand', 'passive' or 'loco'")
 
 
 def _or_nan(value: np.ndarray | None) -> np.ndarray:
@@ -120,11 +123,15 @@ class MotionController:
         bundle: PolicyBundle,
         policy: OnnxPolicy | None = None,
         config: ControllerConfig | None = None,
+        locomotion=None,
     ):
         self.bundle = bundle
         self.config = config or ControllerConfig()
         self.config.validate(bundle)
         self.policy = policy or OnnxPolicy(bundle)
+        self.locomotion = locomotion
+        if self.config.end_mode == "loco" and locomotion is None:
+            raise ValueError("end_mode 'loco' needs a locomotion policy")
         self.builder = ObservationBuilder(bundle)
         self.decimation = int(round(bundle.control_dt / self.config.tick_dt))
         ref = bundle.reference
@@ -149,8 +156,8 @@ class MotionController:
 
     # ------------------------------------------------------------------ requests
     def request(self, event: str) -> None:
-        """Operator request: 'stand', 'start' or 'passive' (applied on the next tick)."""
-        if event not in ("stand", "start", "passive"):
+        """Operator request: 'stand', 'loco', 'start' or 'passive' (applied on the next tick)."""
+        if event not in ("stand", "loco", "start", "passive"):
             raise ValueError(f"Unknown request {event!r}")
         self._pending = event
 
@@ -174,15 +181,17 @@ class MotionController:
         return (1.0 - ratio) * self._interp_from + ratio * self._interp_to
 
     def _start_mimic(self, state: RobotState, now: float) -> str | None:
-        if self.mode is not Mode.FIXSTAND:
-            return "start ignored: not in FIXSTAND"
-        if now - self._enter_time < self.config.fixstand_duration:
+        if self.mode not in (Mode.FIXSTAND, Mode.LOCO):
+            return "start ignored: not in FIXSTAND or LOCO"
+        if self.mode is Mode.FIXSTAND and now - self._enter_time < self.config.fixstand_duration:
             return "start ignored: FIXSTAND interpolation not finished"
         tilt = tilt_angle(quat_normalize(state.pelvis_quat))
         if tilt > self.config.max_start_tilt:
             return f"start refused: pelvis tilt {tilt:.3f} rad"
         error = float(np.max(np.abs(state.joint_pos - self.start_pose)))
-        if error > self.config.max_start_joint_error:
+        # From LOCO the robot balances itself in the locomotion stance; the joint-error check
+        # is the operator's choice there (reported, not enforced).
+        if self.mode is Mode.FIXSTAND and error > self.config.max_start_joint_error:
             return f"start refused: joint error {error:.3f} rad to clip start pose"
         self._frame = self.config.start_frame
         self._last_action = np.zeros(NUM_JOINTS, dtype=np.float32)
@@ -190,8 +199,16 @@ class MotionController:
         self.completed = False
         if self.config.align_heading:
             self.builder.align_heading(state, self._frame)
-        self._enter(Mode.MIMIC, now, f"start at frame {self._frame}")
+        source = self.mode.value
+        self._enter(
+            Mode.MIMIC, now, f"start at frame {self._frame} from {source} (joint error {error:.3f})"
+        )
         return None
+
+    def _enter_loco(self, state: RobotState, now: float, reason: str) -> None:
+        self.locomotion.reset(state)
+        self._tick = 0
+        self._enter(Mode.LOCO, now, reason)
 
     def _policy_step(self, state: RobotState, now: float) -> None:
         begin = time.perf_counter()
@@ -239,7 +256,7 @@ class MotionController:
         if pending == "passive":
             self._passive(now, "operator")
             return
-        if self.mode in (Mode.MIMIC, Mode.END) and self.config.max_tilt is not None:
+        if self.mode in (Mode.MIMIC, Mode.END, Mode.LOCO) and self.config.max_tilt is not None:
             tilt = tilt_angle(quat_normalize(state.pelvis_quat))
             if tilt > self.config.max_tilt:
                 self._passive(now, f"tilt {tilt:.3f} rad > {self.config.max_tilt}")
@@ -249,6 +266,11 @@ class MotionController:
             self._interp_to = self.start_pose
             self._interp_duration = self.config.fixstand_duration
             self._enter(Mode.FIXSTAND, now, "operator")
+        elif pending == "loco":
+            if self.locomotion is None:
+                self.log.event(now, self.mode, "loco ignored: no locomotion policy")
+            elif self.mode in (Mode.FIXSTAND, Mode.END):
+                self._enter_loco(state, now, "operator")
         elif pending == "start":
             refusal = self._start_mimic(state, now)
             if refusal is not None:
@@ -265,9 +287,16 @@ class MotionController:
             self._tick += 1
         elif self.mode is Mode.END:
             self._target = self._interp(now)
+        elif self.mode is Mode.LOCO:
+            if self._tick % self.decimation == 0:
+                self._target = self.locomotion.step(state)
+            self._tick += 1
 
     def _finish(self, state: RobotState, now: float) -> None:
         self.completed = True
+        if self.config.end_mode == "loco":
+            self._enter_loco(state, now, f"clip end at frame {self._frame}")
+            return
         if self.config.end_mode == "passive":
             self._passive(now, f"clip end at frame {self._frame}")
             return
@@ -284,6 +313,10 @@ class MotionController:
         if self.mode is Mode.MIMIC:
             return MotorCommand(
                 q=self._target.copy(), kp=self.bundle.kp.copy(), kd=self.bundle.kd.copy()
+            )
+        if self.mode is Mode.LOCO:
+            return MotorCommand(
+                q=self._target.copy(), kp=self.locomotion.kp.copy(), kd=self.locomotion.kd.copy()
             )
         return MotorCommand(
             q=self._target.copy(),

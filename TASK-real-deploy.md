@@ -300,3 +300,21 @@ Motrix/Isaac Sim 单源失败。
   持续输出，关节误差从 0.13 增至约 1 rad，放下后摔倒。
 - 起步关节误差敏感性（`tools/start_noise.py`，各 10 次）：±0.05 rad 四源 9/10、Genesis 10/10；±0.1 rad 四源 5/10、Genesis 7/10。
   后空翻训练配置的初始状态随机化全为 0（pose/velocity/joint 范围为 0）。
+
+### 从行走模式直接切换后空翻（2026-11-02）
+
+- 新增 `deploy/unidr_g1_deploy/locomotion.py`：按 unitree_rl_lab C++ 语义复刻其 G1 29 自由度行走（velocity）策略。
+  观测 480 维 = 96 维 × 5 步历史；关节用 IsaacLab 顺序，经 `joint_ids_map` 映射到 SDK 顺序。
+- 状态机新增 LOCO 状态（`--loco-policy`，遥控 L1+上 / 键盘 w）：可以从 LOCO 直接按 R1+X 启动后空翻，
+  结束后用 `--end-mode loco` 回到行走。
+- 新增 `tools/render_bridge.py`：用 DDS 仿真的真值数据渲染视频。
+
+DDS 实测（UniLab 模型，`dds-walk-to-flip-four/`）：
+- 放下吊架后，行走策略以零速度指令站稳：骨盆 0.788 m，倾角 0.02。
+- 7.0 s 切换到四源后空翻。切换时与第 0 帧的关节误差 1.09 rad，约 2 s 后前倾倒地。
+
+行走站姿与后空翻第 0 帧的差异（`switch-from-stand/pose_compare.npz`）：肩 yaw 分别差 1.11 / 0.78 rad，整体 RMS 0.29 rad。
+
+离线测试（`tools/switch_from_stand.py`），四源与 Genesis 都是 0/6：
+- 直接切换；
+- 加 1–2 s 参考过渡后再切换。

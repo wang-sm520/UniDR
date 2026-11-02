@@ -2,7 +2,8 @@
 
 Operator inputs (wireless remote, unitree_rl_lab convention; keyboard in brackets):
   L2 + up   [s]  PASSIVE/END -> FIXSTAND: interpolate to the clip's start pose
-  R1 + X    [g]  FIXSTAND -> MIMIC: start the clip (after interpolation, robot on the ground)
+  L1 + up   [w]  FIXSTAND/END -> LOCO: locomotion policy stands in place (--loco-policy)
+  R1 + X    [g]  FIXSTAND/LOCO -> MIMIC: start the clip
   L2 + B    [p]  any -> PASSIVE (damping); also on stale state, tilt, errors
                  [q]  damping for 1 s, save the log and quit
 """
@@ -23,8 +24,13 @@ from .bundle import OnnxPolicy, load_bundle
 from .controller import ControllerConfig, MotionController
 from .sdk_io import G1LowLevel, init_channels, lowcmd_in_use, release_motion_mode
 
-REMOTE_BINDINGS = ((("L2", "B"), "passive"), (("L2", "up"), "stand"), (("R1", "X"), "start"))
-KEYS = {"s": "stand", "g": "start", "p": "passive"}
+REMOTE_BINDINGS = (
+    (("L2", "B"), "passive"),
+    (("L2", "up"), "stand"),
+    (("L1", "up"), "loco"),
+    (("R1", "X"), "start"),
+)
+KEYS = {"s": "stand", "w": "loco", "g": "start", "p": "passive"}
 
 
 def parse_script(text: str | None) -> list[tuple[float, str]]:
@@ -34,7 +40,7 @@ def parse_script(text: str | None) -> list[tuple[float, str]]:
     items = []
     for part in text.split(","):
         at, event = part.split(":")
-        if event not in ("stand", "start", "passive", "quit"):
+        if event not in ("stand", "loco", "start", "passive", "quit"):
             raise ValueError(f"Unknown scripted event {event!r}")
         items.append((float(at), event))
     return sorted(items)
@@ -52,7 +58,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tick-dt", type=float, default=0.002)
     p.add_argument("--start-frame", type=int, default=0)
     p.add_argument("--end-frame", type=int, default=None)
-    p.add_argument("--end-mode", choices=("stand", "passive"), default="stand")
+    p.add_argument("--end-mode", choices=("stand", "passive", "loco"), default="stand")
+    p.add_argument(
+        "--loco-policy",
+        type=Path,
+        default=None,
+        help="unitree_rl_lab velocity policy dir (params/deploy.yaml, exported/policy.onnx)",
+    )
     p.add_argument("--fixstand-duration", type=float, default=3.0)
     p.add_argument(
         "--settle",
@@ -96,7 +108,12 @@ def main(argv: list[str] | None = None) -> int:
         align_heading=not args.no_align_heading,
         max_tilt=args.max_tilt if args.max_tilt > 0 else None,
     )
-    controller = MotionController(bundle, OnnxPolicy(bundle), config)
+    locomotion = None
+    if args.loco_policy is not None:
+        from .locomotion import LocomotionPolicy  # noqa: PLC0415
+
+        locomotion = LocomotionPolicy(args.loco_policy)
+    controller = MotionController(bundle, OnnxPolicy(bundle), config, locomotion=locomotion)
     print(
         f"policy {bundle.checkpoint_sha256[:12]}  clip {bundle.reference.num_frames} frames "
         f"({bundle.reference.duration:.2f} s)  frames {config.start_frame}->{controller.end_frame}"
