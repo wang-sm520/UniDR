@@ -5,6 +5,12 @@ defaults:
   - _self_
 
 env:
+  actions:
+    joint_pos:
+      _target_: unilab.tasks.motion_tracking.common.mimic_actions.MimicJointPositionActionCfg
+      min_delay: 1
+      max_delay: 3
+      alpha_range: [0.8, 1.0]
   commands:
     motion:
       params:

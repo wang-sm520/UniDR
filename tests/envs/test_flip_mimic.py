@@ -73,3 +73,31 @@ def test_mimic_mixed_start_and_joint_velocity_perturbation():
         print(f"joint_velocity_noise_max={np.max(np.abs(noise)):.8f}")
     finally:
         env.close()
+
+
+def test_mimic_delay_sampling_is_per_episode():
+    env = make_mimic_env(64)
+    try:
+        env.reset(seed=20261102)
+        action = env.action_manager.get_term("joint_pos")
+        delays, alphas = [], []
+        for _ in range(20):
+            env.reset()
+            delay, alpha = action.delay.copy(), action.alpha.copy()
+            delays.append(delay)
+            alphas.append(alpha)
+            action.process_actions(np.zeros((64, 29), dtype=np.float32))
+            for _ in range(env.cfg.sim_substeps):
+                action.apply_actions()
+            np.testing.assert_array_equal(action.delay, delay)
+            np.testing.assert_array_equal(action.alpha, alpha)
+        values = np.concatenate(delays)
+        alpha_values = np.concatenate(alphas)
+        assert set(np.unique(values)) == {1, 2, 3}
+        assert np.all((alpha_values >= 0.8) & (alpha_values <= 1.0))
+        print(f"delay_histogram={np.bincount(values.ravel(), minlength=4).tolist()}")
+        print(
+            f"alpha_histogram={np.histogram(alpha_values, bins=np.linspace(0.8, 1.0, 6))[0].tolist()}"
+        )
+    finally:
+        env.close()
