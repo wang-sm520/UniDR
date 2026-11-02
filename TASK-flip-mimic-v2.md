@@ -171,3 +171,10 @@ push_robot:
 3. 然后继续原第 5、6 节的 smoke 与交付（smoke 即在带 8.1/8.2 的 owner 上跑；导出/parity 不受影响，但要用新 owner 重新导出一次）。
 
 完成第 8 节后单独 commit，VERIFY 增加「v2 追加：第 8 节」。
+
+### 8.4 更正（用户 2026-11-03，优先于 8.1）
+
+初始状态 DR **只做关节初始角度**：`joint_position_range: [-0.1, 0.1]`（每个关节独立均匀采样，加在参考第 0 帧关节角上，按现有代码裁剪到软限位）。
+**不要** `pose_range`、`velocity_range`（根位置、根姿态、根速度、关节速度都保持 g157 的零范围），不加 `joint_velocity_range`。
+8.2 的随机线速度 push 保留不变。8.3 的 owner diff 允许新增项相应收窄为：`env.commands.motion.params.joint_position_range` 与 `env.events.push_robot`；
+读回表中初始扰动一项改为：reset 后关节角相对参考第 0 帧的偏差在 ±0.1（软限位裁剪除外）且非零，根位姿/根速度与参考第 0 帧一致（偏差为 0）。
