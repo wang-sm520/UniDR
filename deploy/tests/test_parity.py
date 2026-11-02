@@ -34,7 +34,11 @@ def _state(g, k, *, unilab_torso: bool = False, lagged_torso: bool = False) -> R
     quat = g["pelvis_quat"][k]
     state = RobotState(
         pelvis_quat=quat,
-        gyro=quat_rotate_inverse(quat, g["pelvis_ang_vel_w"][k]),
+        gyro=(
+            g["pelvis_gyro"][k]
+            if "pelvis_gyro" in g
+            else quat_rotate_inverse(quat, g["pelvis_ang_vel_w"][k])
+        ),
         joint_pos=g["joint_pos"][k],
         joint_vel=g["joint_vel"][k],
     )
@@ -48,11 +52,27 @@ def _state(g, k, *, unilab_torso: bool = False, lagged_torso: bool = False) -> R
     return state
 
 
+def _reset_flags(g) -> np.ndarray:
+    if "reset" in g:
+        return np.asarray(g["reset"], dtype=bool)
+    # Legacy goldens are one uninterrupted episode starting at frame zero.
+    return np.arange(len(g["frame"])) == 0
+
+
 def _rebuild(g, bundle, **kw) -> np.ndarray:
     builder = ObservationBuilder(bundle)  # heading alignment = identity, as in UniLab
+    resets = _reset_flags(g)
     out = []
     for k in range(len(g["frame"])):
-        last = g["action"][k - 1] if k else np.zeros(29, dtype=np.float32)
+        if resets[k]:
+            builder.reset()
+        last = (
+            g["previous_action"][k]
+            if "previous_action" in g
+            else np.zeros(29, dtype=np.float32)
+            if resets[k]
+            else g["action"][k - 1]
+        )
         out.append(builder.build(_state(g, k, **kw), int(g["frame"][k]), last))
     return np.stack(out)
 
@@ -68,7 +88,19 @@ def test_golden_is_the_bundle_policy(case):
     assert golden["obs"].shape[1] == bundle.obs_dim
     assert tuple(meta["joint_names"]) == G1_29DOF_JOINT_NAMES
     assert np.isclose(meta["step_dt"], bundle.control_dt)
-    assert np.array_equal(golden["frame"], np.arange(len(golden["frame"])))
+    resets = _reset_flags(golden)
+    assert resets.shape == golden["frame"].shape
+    assert resets[0]
+    starts = np.maximum.accumulate(np.where(resets, np.arange(len(resets)), 0))
+    np.testing.assert_array_equal(golden["frame"], np.arange(len(resets)) - starts)
+    if "previous_action" in golden:
+        np.testing.assert_array_equal(golden["previous_action"][resets], 0)
+        continuing = np.flatnonzero(~resets)
+        np.testing.assert_array_equal(
+            golden["previous_action"][continuing], golden["action"][continuing - 1]
+        )
+    if "recorded_autoresets" in meta:
+        assert meta["recorded_autoresets"] == np.count_nonzero(resets[1:])
 
 
 def test_observation_formula_exact_given_unilab_torso(case):
@@ -76,7 +108,36 @@ def test_observation_formula_exact_given_unilab_torso(case):
     worst = np.abs(_rebuild(golden, bundle, unilab_torso=True) - golden["obs"]).max(axis=0)
     for term in bundle.layout:
         err = worst[term.offset : term.offset + term.width].max()
+        print(f"observation {bundle.root.name}/{term.name}: max_abs_error={err:.9g}")
         assert err < OBS_ATOL, f"{term.name}: {err:.3g}"
+
+
+def test_observation_and_action_parity_after_native_autoresets(case):
+    bundle, golden = case
+    meta = json.loads(str(golden["meta"]))
+    if not meta.get("autoreset", False):
+        return
+    resets = np.flatnonzero(_reset_flags(golden))
+    assert len(resets) > 1, "--autoreset golden must contain a recorded native reset"
+    ends = np.append(resets[1:], len(golden["frame"]))
+    # Require a reset observation plus three subsequent policy observations. A final
+    # short segment may be cut off by --steps, but cannot be the only reset coverage.
+    segments = [(start, end) for start, end in zip(resets[1:], ends[1:]) if end - start >= 4]
+    assert segments, "record at least three control steps after a native autoreset"
+    rebuilt = _rebuild(golden, bundle, unilab_torso=True)
+    policy = OnnxPolicy(bundle)
+    for start, _end in segments:
+        for term in bundle.layout:
+            columns = slice(term.offset, term.offset + term.width)
+            err = np.max(
+                np.abs(
+                    rebuilt[start : start + 4, columns] - golden["obs"][start : start + 4, columns]
+                )
+            )
+            assert err < OBS_ATOL, f"reset {start}, {term.name}: {err:.3g}"
+        for k in range(start, start + 4):
+            assert np.max(np.abs(policy(rebuilt[k]) - golden["action"][k])) < ACTION_ATOL
+    print(f"autoreset parity {bundle.root.name}: {len(segments)} reset segments, 4 samples each")
 
 
 def test_robot_sensor_observation_differs_only_in_torso_lag(case):
@@ -87,11 +148,13 @@ def test_robot_sensor_observation_differs_only_in_torso_lag(case):
     """
     bundle, golden = case
     worst = np.abs(_rebuild(golden, bundle) - golden["obs"]).max(axis=0)
-    anchor = next(t for t in bundle.layout if t.name == "motion_anchor_ori_b")
+    anchor = next((t for t in bundle.layout if t.name == "motion_anchor_ori_b"), None)
     for term in bundle.layout:
         if term is not anchor:
             err = worst[term.offset : term.offset + term.width].max()
             assert err < OBS_ATOL, f"{term.name}: {err:.3g}"
+    if anchor is None:
+        return  # Every pelvis-based mimic term has already been checked against raw sensors.
     fresh = worst[anchor.offset : anchor.offset + anchor.width].max()
     lagged = np.abs(_rebuild(golden, bundle, lagged_torso=True) - golden["obs"]).max(axis=0)
     explained = lagged[anchor.offset : anchor.offset + anchor.width].max()
@@ -99,7 +162,9 @@ def test_robot_sensor_observation_differs_only_in_torso_lag(case):
 
 
 def test_unilab_torso_lags_waist_fk_by_one_substep(case):
-    _, golden = case
+    bundle, golden = case
+    if not any(term.name == "motion_anchor_ori_b" for term in bundle.layout):
+        pytest.skip("The pelvis-based mimic actor does not observe torso orientation")
     waist = golden["joint_pos"][:, WAIST_YAW : WAIST_PITCH + 1]
     rate = golden["joint_vel"][:, WAIST_YAW : WAIST_PITCH + 1]
     fresh = _angle(torso_quat(golden["pelvis_quat"], waist), golden["torso_quat"])
@@ -115,6 +180,7 @@ def test_onnx_reproduces_training_actor(case):
         float(np.abs(policy(golden["obs"][k]) - golden["action"][k]).max())
         for k in range(len(golden["frame"]))
     )
+    print(f"actor {bundle.root.name}: max_abs_error={diff:.9g}")
     assert diff < ACTION_ATOL
 
 

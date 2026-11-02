@@ -1,6 +1,7 @@
 """Export parity and contract guards with explicit synthetic test fixtures."""
 
 import json
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -148,6 +149,38 @@ def test_bundle_uses_owner_dimensions_and_embedded_normalizer(run):
         expected = actor(TensorDict({"actor": torch.from_numpy(obs)}, batch_size=[1])).numpy()
     actual = ort.InferenceSession(str(output / "policy.onnx")).run(None, {"obs": obs})[0]
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-4)
+
+
+def test_mimic_manifest_records_resolved_windows_and_reset_semantics():
+    with initialize_config_dir(config_dir=str(ROOT / "src/unilab/conf/ppo"), version_base="1.3"):
+        cfg = compose("config", ["task=g1_flip_tracking/genesis_mimic"])
+    with closing(export._make_env(cfg, ROOT)) as env:
+        manifest = export._resolved_contract(env, cfg)
+    assert manifest["input"]["shape"] == [1, 839]
+    layout = manifest["input"]["layout"]
+    assert [t["width"] for t in layout] == [232, 48, 24, 21, 21, 203, 203, 87]
+    assert [t["offset"] for t in layout] == [0, 232, 280, 304, 325, 346, 549, 752]
+    assert layout[2]["yaw_method"] == "projected_yaw_quat"
+    assert layout[2]["x_axis_xy_threshold"] == 0.1
+    assert layout[2]["z_convention"] == "absolute_height"
+    for term in layout:
+        assert term["size"] == term["width"]
+        assert term["owner"]["noise"] is None
+    for term in layout[:3]:
+        assert term["future_steps"] == [-8, -4, -2, 0, 1, 2, 3, 4]
+        assert term["flatten_order"] == "steps_then_components"
+        assert term["reset_fill"] == "not_applicable"
+        assert term["window_clamp"] == "clip_boundaries"
+        assert term["history_length"] == 1
+    for term in layout[3:]:
+        actions = term["name"] == "prev_actions"
+        assert term["history_lags"] == ([0, 1, 2] if actions else [0, 1, 2, 3, 4, 8, 16])
+        assert term["history_length"] == (3 if actions else 17)
+        assert term["history_order"] == "listed_lags_newest_first"
+        assert term["flatten_order"] == "lags_then_components"
+        assert term["history_storage"] == "after_noise_clip_scale"
+        assert term["reset_fill"] == ("zeros" if actions else "current_frame")
+    assert manifest["previous_action"] == "previous raw actor output, before scale/offset"
 
 
 def test_supplied_observations_are_used_and_identified(run):

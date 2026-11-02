@@ -114,16 +114,35 @@ def _resolved_contract(env: Any, cfg: DictConfig) -> dict[str, Any]:
     ):
         term = manager.get_term_cfg(group, name)
         width = int(np.prod(shape))
-        layout.append(
-            dict(
-                name=name,
-                offset=offset,
-                width=width,
-                history_length=max(1, term.history_length),
-                history_order="oldest_first_within_term",
-                owner=OmegaConf.to_container(cfg.env.observations[group].terms[name], resolve=True),
-            )
+        entry = dict(
+            name=name,
+            offset=offset,
+            width=width,
+            history_length=max(1, term.history_length),
+            history_order="oldest_first_within_term",
+            owner=OmegaConf.to_container(cfg.env.observations[group].terms[name], resolve=True),
         )
+        owner = entry["owner"]
+        lags = owner.get("history_lags")
+        steps = (owner.get("params") or {}).get("future_steps")
+        if lags is not None:
+            entry.update(
+                size=width,
+                history_lags=list(lags),
+                history_order="listed_lags_newest_first",
+                flatten_order="lags_then_components",
+                history_storage="after_noise_clip_scale",
+                reset_fill="zeros" if name == "prev_actions" else "current_frame",
+            )
+        if steps is not None:
+            entry.update(
+                size=width,
+                future_steps=list(steps),
+                flatten_order="steps_then_components",
+                reset_fill="not_applicable",
+                window_clamp="clip_boundaries",
+            )
+        layout.append(entry)
         if name == "ref_root_pos_future_local":
             layout[-1].update(
                 yaw_method="projected_yaw_quat",

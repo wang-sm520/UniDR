@@ -195,6 +195,7 @@ class MotionController:
             return f"start refused: joint error {error:.3f} rad to clip start pose"
         self._frame = self.config.start_frame
         self._last_action = np.zeros(NUM_JOINTS, dtype=np.float32)
+        self.builder.reset()
         self._tick = 0
         self.completed = False
         if self.config.align_heading:

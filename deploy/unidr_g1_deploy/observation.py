@@ -23,9 +23,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .bundle import PolicyBundle
+from .bundle import ObsTerm, PolicyBundle
 from .g1 import NUM_JOINTS, WAIST_PITCH, WAIST_YAW
 from .math3d import (
+    projected_yaw_quat,
     quat_conj,
     quat_mul,
     quat_normalize,
@@ -79,6 +80,25 @@ class ObservationBuilder:
         self.layout = bundle.layout
         self.dim = bundle.obs_dim
         self.align = IDENTITY.copy()
+        if any(term.future_steps for term in self.layout):
+            position = self.reference.pelvis_pos
+            if (
+                position is None
+                or position.shape != (self.reference.num_frames, 3)
+                or not np.isfinite(position).all()
+            ):
+                raise ValueError("Mimic observations require finite reference pelvis positions")
+        self.reset()
+
+    def reset(self) -> None:
+        """Clear history, retaining heading alignment until explicitly realigned.
+
+        The next policy observation fills every sensor slot with its current frame.
+        Previous-action history starts at zero, matching the training reset path.
+        Call once when entering a new episode, then build once per policy step.
+        """
+        self._history: dict[str, np.ndarray] = {}
+        self._history_cursor: dict[str, int] = {}
 
     def align_heading(self, state: RobotState, frame: int) -> np.ndarray:
         """Rotate the reference about z so its torso heading at ``frame`` equals the robot's."""
@@ -95,28 +115,61 @@ class ObservationBuilder:
         k = self.reference.frame(frame)
         obs = np.empty(self.dim, dtype=np.float64)
         for term in self.layout:
-            obs[term.offset : term.offset + term.width] = self._term(
-                term.name, state, k, last_action
-            )
+            value = self._term(term, state, k, last_action)
+            if term.history_lags:
+                value = self._history_term(term, value)
+            obs[term.offset : term.offset + term.width] = value
         obs32 = obs.astype(np.float32)
         if not np.isfinite(obs32).all():
             raise ValueError("Assembled observation is invalid")
         return obs32
 
-    def _term(self, name: str, state: RobotState, k: int, last_action: np.ndarray) -> np.ndarray:
+    def _history_term(self, term: ObsTerm, current: np.ndarray) -> np.ndarray:
+        """Append once and select configured lags from a bounded circular buffer."""
+        capacity = max(term.history_lags) + 1
+        if term.name not in self._history:
+            first = np.zeros_like(current) if term.name == "prev_actions" else current
+            self._history[term.name] = np.repeat(first[None], capacity, axis=0)
+            self._history_cursor[term.name] = 0
+        else:
+            self._history_cursor[term.name] = (self._history_cursor[term.name] + 1) % capacity
+            self._history[term.name][self._history_cursor[term.name]] = current
+        indices = (self._history_cursor[term.name] - np.asarray(term.history_lags)) % capacity
+        return self._history[term.name][indices].reshape(-1)
+
+    def _term(
+        self, term: ObsTerm, state: RobotState, k: int, last_action: np.ndarray
+    ) -> np.ndarray:
+        name = term.name
+        if term.future_steps:
+            frames = np.clip(np.asarray(term.future_steps) + k, 0, self.reference.num_frames - 1)
+            if name == "ref_joint_pos_future":
+                return self.reference.joint_pos[frames].reshape(-1)
+            if name == "ref_root_ori_future_b":
+                reference = quat_mul(self.align, self.reference.pelvis_quat[frames])
+                relative = quat_mul(quat_conj(quat_normalize(state.pelvis_quat)), reference)
+                return quat_to_rot6d(relative).reshape(-1)
+            if name == "ref_root_pos_future_local":
+                position = self.reference.pelvis_pos
+                anchor = position[k].copy()
+                anchor[2] = 0.0
+                displacement = position[frames] - anchor
+                return quat_rotate_inverse(
+                    projected_yaw_quat(self.reference.pelvis_quat[k]), displacement
+                ).reshape(-1)
         if name == "command":
             return np.concatenate((self.reference.joint_pos[k], self.reference.joint_vel[k]))
         if name == "motion_anchor_ori_b":
             return self.anchor_ori_b(state, k)
-        if name == "base_ang_vel":
+        if name in ("base_ang_vel", "root_ang_vel_history"):
             return np.asarray(state.gyro, dtype=np.float64)
-        if name == "joint_pos":
+        if name in ("joint_pos", "joint_pos_history"):
             return np.asarray(state.joint_pos, dtype=np.float64) - self.default_joint_pos
-        if name == "joint_vel":
+        if name in ("joint_vel", "joint_vel_history"):
             return np.asarray(state.joint_vel, dtype=np.float64)
-        if name == "actions":
+        if name in ("actions", "prev_actions"):
             return np.asarray(last_action, dtype=np.float64)
-        if name == "projected_gravity":
+        if name in ("projected_gravity", "projected_gravity_history"):
             quat = quat_normalize(state.pelvis_quat)
             return quat_rotate_inverse(quat, np.array([0.0, 0.0, -1.0]))
         raise ValueError(f"Unsupported observation term {name!r}")

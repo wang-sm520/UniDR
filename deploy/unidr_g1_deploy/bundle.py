@@ -33,6 +33,19 @@ KNOWN_TERMS = {
     "projected_gravity": (3, "unilab.envs.mdp.projected_gravity", None),
 }
 REQUIRED_TERMS = frozenset(KNOWN_TERMS) - {"projected_gravity"}
+_MIMIC = "unilab.tasks.motion_tracking.common.mimic_observations"
+FUTURE_STEPS = (-8, -4, -2, 0, 1, 2, 3, 4)
+HISTORY_LAGS = (0, 1, 2, 3, 4, 8, 16)
+MIMIC_TERMS = {
+    "ref_joint_pos_future": (232, f"{_MIMIC}.ref_joint_pos_future"),
+    "ref_root_ori_future_b": (48, f"{_MIMIC}.ref_root_ori_future_b"),
+    "ref_root_pos_future_local": (24, f"{_MIMIC}.ref_root_pos_future_local"),
+    "root_ang_vel_history": (21, "unilab.envs.mdp.builtin_sensor"),
+    "projected_gravity_history": (21, "unilab.envs.mdp.projected_gravity"),
+    "joint_pos_history": (203, f"{_MT}.motion_joint_pos_rel"),
+    "joint_vel_history": (203, "unilab.envs.mdp.joint_vel_rel"),
+    "prev_actions": (87, "unilab.envs.mdp.last_action"),
+}
 
 
 @dataclass(frozen=True)
@@ -40,9 +53,87 @@ class ObsTerm:
     name: str
     offset: int
     width: int
+    future_steps: tuple[int, ...] = ()
+    history_lags: tuple[int, ...] = ()
+
+
+def _parse_mimic_layout(manifest: dict) -> tuple[ObsTerm, ...]:
+    layout = manifest["input"]["layout"]
+    if [term["name"] for term in layout] != list(MIMIC_TERMS):
+        raise ValueError("Mimic observations require the complete ordered eight-term layout")
+    terms, offset = [], 0
+    for term in layout:
+        name = term["name"]
+        width, func = MIMIC_TERMS[name]
+        future = name.startswith("ref_")
+        lags = () if future else (0, 1, 2) if name == "prev_actions" else HISTORY_LAGS
+        params = (
+            {"command_name": "motion", "future_steps": list(FUTURE_STEPS)}
+            if future
+            else {"sensor_name": "pelvis_gyro"}
+            if name == "root_ang_vel_history"
+            else {"command_name": "motion"}
+            if name == "joint_pos_history"
+            else None
+        )
+        owner = term["owner"]
+        if owner["func"] != func or owner.get("params") != params:
+            raise ValueError(f"Unexpected owner for {name}: {owner}")
+        if any(owner.get(key) is not None for key in ("noise", "clip", "scale")) or any(
+            owner.get(key, 0) != 0
+            for key in ("delay_min_lag", "delay_max_lag", "delay_hold_prob", "delay_update_period")
+        ):
+            raise ValueError(f"Mimic term {name} must have no noise, clip, scale or delay")
+        capacity = 1 if future else max(lags) + 1
+        if (
+            term["offset"] != offset
+            or term["width"] != width
+            or term.get("size") != width
+            or term["history_length"] != capacity
+            or owner.get("flatten_history_dim", True) is not True
+        ):
+            raise ValueError(f"Unexpected offset/width/history for {name}")
+        expected = {
+            "flatten_order": "steps_then_components" if future else "lags_then_components",
+            "reset_fill": "not_applicable"
+            if future
+            else "zeros"
+            if name == "prev_actions"
+            else "current_frame",
+        }
+        if future:
+            expected.update(future_steps=list(FUTURE_STEPS), window_clamp="clip_boundaries")
+            if name == "ref_root_pos_future_local":
+                expected.update(
+                    yaw_method="projected_yaw_quat",
+                    x_axis_xy_threshold=0.1,
+                    z_convention="absolute_height",
+                )
+            if owner.get("history_lags") is not None or owner.get("history_length", 0) > 1:
+                raise ValueError(f"Unexpected owner history for {name}")
+        else:
+            expected.update(
+                history_lags=list(lags),
+                history_order="listed_lags_newest_first",
+                history_storage="after_noise_clip_scale",
+            )
+            if owner.get("history_lags") != list(lags) or owner.get("history_length", 0) not in (
+                0,
+                capacity,
+            ):
+                raise ValueError(f"Unexpected owner history for {name}")
+        if any(term.get(key) != value for key, value in expected.items()):
+            raise ValueError(f"Unexpected mimic layout semantics for {name}")
+        terms.append(ObsTerm(name, offset, width, FUTURE_STEPS if future else (), lags))
+        offset += width
+    if manifest["input"]["shape"] != [1, offset]:
+        raise ValueError("Manifest input width differs from its layout")
+    return tuple(terms)
 
 
 def parse_layout(manifest: dict) -> tuple[ObsTerm, ...]:
+    if any(term["name"] in MIMIC_TERMS for term in manifest["input"]["layout"]):
+        return _parse_mimic_layout(manifest)
     terms, offset = [], 0
     for term in manifest["input"]["layout"]:
         name = term["name"]
@@ -82,6 +173,7 @@ class ReferenceMotion:
     pelvis_quat: np.ndarray  # (N, 4) world
     anchor_quat: np.ndarray  # (N, 4) torso_link, world
     anchor_body_index: int
+    pelvis_pos: np.ndarray | None = None  # (N, 3) world; optional for legacy constructors
 
     @property
     def num_frames(self) -> int:
@@ -101,9 +193,17 @@ class ReferenceMotion:
             body_pos = np.asarray(data["body_pos_w"], dtype=np.float64)
         if joint_pos.ndim != 2 or joint_pos.shape[1] != NUM_JOINTS:
             raise ValueError(f"reference joint_pos must be (N, {NUM_JOINTS})")
-        if joint_vel.shape != joint_pos.shape or body_quat.shape[:1] != joint_pos.shape[:1]:
+        if (
+            joint_vel.shape != joint_pos.shape
+            or body_quat.shape[:1] != joint_pos.shape[:1]
+            or body_pos.shape != (*body_quat.shape[:2], 3)
+        ):
             raise ValueError("reference arrays have inconsistent frame counts")
-        if not (np.isfinite(joint_pos).all() and np.isfinite(body_quat).all()):
+        if not (
+            np.isfinite(joint_pos).all()
+            and np.isfinite(body_quat).all()
+            and np.isfinite(body_pos).all()
+        ):
             raise ValueError("reference motion contains non-finite values")
         # Bodies follow the MuJoCo model order; body 0 is the static world body, 1 the pelvis.
         if not (
@@ -124,7 +224,15 @@ class ReferenceMotion:
                 "No reference body matches the torso FK (pelvis * Rz Rx Ry); "
                 f"best body {index} error {errors[index - 2]:.3g}"
             )
-        return cls(fps, joint_pos, joint_vel, pelvis, quat_normalize(body_quat[:, index]), index)
+        return cls(
+            fps,
+            joint_pos,
+            joint_vel,
+            pelvis,
+            quat_normalize(body_quat[:, index]),
+            index,
+            body_pos[:, 1],
+        )
 
     def frame(self, k: int) -> int:
         return int(min(max(k, 0), self.num_frames - 1))
@@ -144,6 +252,7 @@ class ReferenceMotion:
             rep(self.pelvis_quat),
             rep(self.anchor_quat),
             self.anchor_body_index,
+            None if self.pelvis_pos is None else rep(self.pelvis_pos),
         )
 
     def with_hold(self, hold_seconds: float) -> ReferenceMotion:
@@ -160,6 +269,7 @@ class ReferenceMotion:
             rep(self.pelvis_quat),
             rep(self.anchor_quat),
             self.anchor_body_index,
+            None if self.pelvis_pos is None else rep(self.pelvis_pos),
         )
 
     def with_settle(self, blend_seconds: float, hold_seconds: float) -> ReferenceMotion:
@@ -203,6 +313,11 @@ class ReferenceMotion:
             np.concatenate((self.pelvis_quat, pelvis)),
             np.concatenate((self.anchor_quat, anchor)),
             self.anchor_body_index,
+            None
+            if self.pelvis_pos is None
+            else np.concatenate(
+                (self.pelvis_pos, np.repeat(self.pelvis_pos[-1:], blend + hold, axis=0))
+            ),
         )
 
 

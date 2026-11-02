@@ -94,6 +94,30 @@ task_name、输出目录、实验名没有额外差异。
 2. 第4节将沿用g157的torso yaw对齐方式；仅本项局部参考位置使用projected yaw。
    合成settle扩展的骨盆位置保守保持末帧；正式原参考不启用任何扩展。
 
+### v2 第 4 节：导出与部署
+
+manifest 为8项记录size/width、steps/lags、展平顺序、历史容量、存储阶段及reset填充值，
+位置项含7.1的yaw和z语义。`parse_layout` 严格验证完整839布局，旧154/157路径保持兼容。
+ReferenceMotion保存原npz的pelvis位置；ObservationBuilder实现17/3容量环形缓冲；
+FIXSTAND/LOCO进入MIMIC统一清历史，传感器当前帧填满、动作全零。目标角仍不裁剪。
+golden新增真实gyro、previous raw action、reset标志，默认不reset行为保留；
+`--autoreset`开启原生终止/重置，`--autoreset-interval 24`仅缩短录制环境的timeout，
+不更改训练owner。parity覆盖reset帧及其后3帧，实际839 checkpoint结果见第5节。
+
+追加7.1后的导出测试：`uv run --no-sync pytest -q tests/training/test_motion_export.py`，
+**31 passed**，`v2/section4-export-tests-after71.log`。
+部署独立839测试35项，包含首末夹取、人工竖直姿态、绝对高度、环形回绕、两种FSM入口重入。
+旧154、157 flip、157 dance对拍 **27 passed**，观测最大 **9.53674316e-7**、动作最大
+**5.7220459e-6**，`section4-parity-154-157.log`。
+全量 `uv run --no-sync --project deploy python -m pytest -q deploy/tests` 带上述两组157 case，
+**74 passed**，见 `v2/section4-deploy-all.log`。无839 checkpoint时不将其称作真实839对拍。
+
+部署环境：`uv venv --python /home/wsm/wang-sm/UniDR/.venv/bin/python deploy/.venv`成功；
+`uv pip install --python deploy/.venv/bin/python -e './deploy[test]'`离线失败，缺cyclonedds缓存。
+按授权回退到 `/home/wsm/wang-sm/UniDR-real-deploy/deploy/.venv`，通过
+`PYTHONPATH=$PWD/deploy UV_PROJECT_ENVIRONMENT=<该venv> uv run --no-sync --project deploy python ...`
+运行本树部署代码；未安装/改写共享环境。详见 `v2/deploy-venv.log`。
+
 任务来源：仓库根目录 `TASK-flip-mimic.md`。工作分支：
 `claude/g1-flip-mimic-20261102`，基线 `8763f24`。本任务只做 smoke，
 不推送、不启动正式训练，不修改其他工作树、只读参考仓库或共享缓存。
