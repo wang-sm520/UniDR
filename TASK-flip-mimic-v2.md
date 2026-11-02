@@ -86,3 +86,38 @@ GPU 任务显式 `CUDA_VISIBLE_DEVICES=0`。只跑 smoke，不启动正式训练
 更新 `VERIFY-flip-mimic.md`：在顶部加「范围变更（v2）」一节，把 2.3/2.4 标为“已撤回（revert commit 哈希）”，
 2.1 标为“资产保留、未启用”，2.6 标为“按用户决定不做”；然后按本文件 1–5 节写实际结果、命令、日志路径、
 偏离与未完成项。不要夸大，没测的写“未测”。不确定的写进「待监督确认」。
+
+## 7. 追加（监督方审查后，用户 2026-11-02 决定）——优先于第 4 节继续
+
+### 7.1 `ref_root_pos_future_local` 完全对齐 MimicLite
+
+参照 `ref/egalahad-mimic-lite`：`cfg/task/observation/command/joint.yaml` 中该项是
+`mimic_lite.ref_body_pos_future_local`（body = pelvis），计算在 `mimic_lite/tasks/transforms.py`
+`_body_pose_in_anchor_frame` / `_compute_motion_local_obs`，anchor 为**参考** pelvis 在当前步 t 的位姿
+（`command.py` 中 `ref_anchor_*_future_w[:, obs_current_step_index]`，g1 的 anchor_body_name = pelvis）。
+
+改成与之相同的两点：
+1. yaw 用 `projected_yaw_quat`（`transforms.py:20`，阈值 0.1，x 轴水平投影过小时用 z 轴投影并按 x 轴 z 分量符号取反）。
+   现在的 `np_yaw_quat`（atan2）在空翻中逐帧跳 1.3 rad（监督方审查实测第 189→191、206→208 帧）。
+2. 位置：`R_yaw(t)^T · (p_{t+k} − [p_t.x, p_t.y, 0])`，即 xy 是相对 t 的位移、**z 是参考 pelvis 的绝对高度**
+   （MimicLite 把 anchor 的 z 置 0），不再是高度差。
+
+要求：
+- 训练端（`mimic_observations.py`）和部署端（`deploy/unidr_g1_deploy`）各实现一份 numpy `projected_yaw_quat`，
+  写一个测试让两者在原参考 225 帧 pelvis 四元数 + 随机四元数 + x 轴近竖直的人造用例上逐位一致；
+  能在共享 venv 里只导入那一个 torch 函数时，再与 MimicLite 原函数对比（导入不了就写明并用手算用例）。
+- 只改这一项；现有 `yaw_quat` 的其他用途（157 维路径、`align`、`inspect`）不改。
+- 测试中打印：原参考上 anchor yaw 的最大逐帧跳变（改前 / 改后）。
+- manifest 记录该项的 yaw 方法（`projected_yaw_quat`, 阈值）和 z 约定（绝对高度）。
+- `ref_root_ori_future_b` 不变（继续用 UniLab/部署端的 rot6d 列约定）。
+
+### 7.2 不改的东西（记录即可）
+
+- 原 npz 的 `body_ang_vel_w` / 子 body `body_lin_vel_w` 坐标约定有误（存的是 R·ω_world，空翻段最大差约 12 rad/s），
+  影响速度奖励目标，不影响 actor 观测。用户决定本轮**不改**参考，与 g157 保持一致；在 VERIFY「已知问题」中记录。
+
+### 7.3 顺序
+
+先完成 7.1（单独 commit，含更新后的第 3 节测试），重跑 owner diff（应仍只有 actor + reward 差异）与相关测试，
+再在工作树里已有的第 4 节未提交改动基础上继续（部署端按新语义实现），然后第 5、6 节。
+VERIFY 中新增「v2 追加」一节写明以上变更及原因。
