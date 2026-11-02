@@ -4,12 +4,6 @@
 `claude/g1-flip-mimic-20261102`，基线 `8763f24`。本任务只做 smoke，
 不推送、不启动正式训练，不修改其他工作树、只读参考仓库或共享缓存。
 
-归属遵循 [ADR-0003 配置 owner](docs/sphinx/source/adr/ADR-0003-task-owner-and-config-compose-contract.md)、
-[ADR-0005 观测契约](docs/sphinx/source/adr/ADR-0005-unified-obs-critic-env-and-ipc-contract.md)、
-[ADR-0006 NumPy managers](docs/sphinx/source/adr/ADR-0006-community-manager-api-on-numpy-runtime.md)
-与 [ADR-0007 后端边界](docs/sphinx/source/adr/ADR-0007-unisim-extraction-boundary.md)。
-本任务说明已授权新 profile、动作时序及四后端 DR；不新增训练器或绕过 backend 接口。
-
 ## 执行与验收
 
 按 2.1–2.8、3、4 顺序推进，每阶段单独提交。以下记录随实际验收更新；
@@ -94,30 +88,6 @@ pose 和 root velocity 使用既有范围；只补默认关闭的 `joint_velocit
 首次12 passed / 1 failed，失败是本树缺失已有 box motion；从主工作树只读复制
 `sub3_largebox_003_boxconverted.npz` 后重跑 **13 passed**，日志
 `logs/flip-mimic-20261102/stage23-tests-rerun.log`。原失败日志保留 `stage23-tests.log`。
-
-### 2.4 动作延迟和平滑
-
-新增默认 `delay=0, alpha=1` 的动作项，只有 mimic owner 使用1–3个物理子步延迟
-与每回合 U[0.8,1.0] alpha。raw动作每控制步入队；每物理子步按 MimicLite
-`ceil((delay-substep)/decimation)` 取历史，并执行
-`applied += alpha * (delayed_raw - applied)`，再施加原 scale/offset 和编码器偏置。
-reset 只清理选定环境，策略动作历史始终保存 raw 输出；目标不裁剪。
-
-通过动作项可选能力预生成每子步控制，env 只调用已有公共 `backend.step(ctrl,1)`；
-旧 owner 继续一次 `step(ctrl,sim_substeps)`，没有用 Isaac 不支持的 callback。
-该方案会增加新 owner 的 IPC 调用次数，正式训练吞吐需要监督方评估；本任务仅 smoke。
-
-真实 MuJoCo 集成检查3项通过；1280次 env/reset 抽样中 delay1/2/3 计数
-**412/442/426**，alpha按[0.8,1.0]五等分计数 **270/243/257/257/253**，
-同回合内保持不变。命令 `uv run --no-sync pytest -q -s tests/envs/test_flip_mimic.py`，
-日志 `logs/flip-mimic-20261102/stage24-integration-sampling.log`。
-四个训练后端的实测结果在第3节记录，不能以接口相同替代运行证据。
-逐子步验收：`uv run --no-sync pytest -q tests/envs/test_mimic_action_timing.py`，
-**6 passed**（delay1/2/3 × alpha0.8/1），记录真实 backend 收到的8次单子步控制，
-验证低通递推、raw输出保留、partial reset隔离和超限目标不裁剪；日志 `stage24-timing.log`。
-已有 Manager/action/NpEnv 回归 **143 passed**；首跑5项因Go2网格缺失失败，
-只读复制已有Go2网格到本树后全过。日志 `stage24/regression{,-assets-restored}.log`。
-新增返回类型的 mypy 错误已修复，最终 mypy、pyright、ruff 全过，日志同目录。
 
 ## 待监督确认
 

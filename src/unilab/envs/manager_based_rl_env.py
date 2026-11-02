@@ -260,7 +260,6 @@ class ManagerBasedRlEnv(NpEnv):
         self._all_env_ids.setflags(write=False)
         self._has_transition = False
         self._uses_pre_step_control = False
-        self._substep_controls: np.ndarray | None = None
 
         self._load_managers()
         self._mapped_obs_dims = self._validate_observation_mapping()
@@ -429,19 +428,6 @@ class ManagerBasedRlEnv(NpEnv):
             )
 
     def _configure_action_control(self) -> None:
-        if self.action_manager.requires_substep_action_updates:
-            if self.action_manager.requires_substep_state_feedback:
-                raise NotImplementedError(
-                    "ActionManager cannot combine prepared substep actions with "
-                    "state-feedback actions"
-                )
-            # Environment is the leading axis so the existing NaN guard checks
-            # every control sample and reports the correct environment ids.
-            self._substep_controls = np.empty(
-                (self.num_envs, self._cfg.sim_substeps, self._control.shape[1]),
-                dtype=self._control.dtype,
-            )
-            return
         if (
             self._cfg.sim_substeps <= 1
             or not self.action_manager.active_terms
@@ -493,31 +479,10 @@ class ManagerBasedRlEnv(NpEnv):
     def apply_action(self, actions: np.ndarray, state: NpEnvState) -> np.ndarray:
         del state
         self.action_manager.process_action(actions)
-        if self._substep_controls is not None:
-            for substep in range(self._cfg.sim_substeps):
-                self._sim_step_counter += 1
-                self.action_manager.apply_action()
-                self._substep_controls[:, substep] = self._control
-            return self._substep_controls
         if not self._uses_pre_step_control:
             self._sim_step_counter += self._cfg.sim_substeps
             self.action_manager.apply_action()
         return self._control
-
-    def _step_physics(self, ctrl: np.ndarray) -> dict | None:
-        if self._substep_controls is None:
-            return super()._step_physics(ctrl)
-        timing: dict[str, float] = {}
-        result = None
-        for substep in range(self._cfg.sim_substeps):
-            current = self._backend.step(ctrl[:, substep], 1)
-            if current is not None:
-                result = current
-                for key, value in current.get("timing", {}).items():
-                    timing[key] = timing.get(key, 0.0) + value
-        if result is not None and timing:
-            return {**result, "timing": timing}
-        return result
 
     def update_state(self, state: NpEnvState) -> NpEnvState:
         # Physics stepping and reset/set_state lifecycles sit outside this private

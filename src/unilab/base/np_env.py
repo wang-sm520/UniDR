@@ -221,7 +221,7 @@ class NpEnv(ABEnv):
                 )
 
         t0 = time.perf_counter()
-        backend_result = self._step_physics(ctrl)
+        backend_result = self._backend.step(ctrl, self._cfg.sim_substeps)
         step_core_time = time.perf_counter() - t0
 
         t0 = time.perf_counter()
@@ -600,10 +600,6 @@ class NpEnv(ABEnv):
     @abc.abstractmethod
     def apply_action(self, actions: np.ndarray, state: NpEnvState) -> np.ndarray:
         """Subclasses implement the action-to-control conversion."""
-
-    def _step_physics(self, ctrl: np.ndarray) -> dict | None:
-        """Submit controls; subclasses may supply a sequence using the same backend API."""
-        return cast(dict | None, self._backend.step(ctrl, self._cfg.sim_substeps))
 
     @abc.abstractmethod
     def update_state(self, state: NpEnvState) -> NpEnvState:

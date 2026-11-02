@@ -50,15 +50,9 @@ class ActionTerm(ManagerTermBase):
     requires_substep_state_feedback: ClassVar[bool] = False
     """Whether ``apply_actions`` needs state produced by the previous physics substep.
 
-    State-feedback terms must override this declaration with ``True``. Terms whose
-    control changes without state feedback declare ``requires_substep_action_updates``.
-    """
-
-    requires_substep_action_updates: ClassVar[bool] = False
-    """Whether each substep needs a new control that can be prepared before physics.
-
-    Delay and filtering terms can prepare all controls without reading intermediate
-    physics states. The env submits these through the public backend ``step`` API.
+    ``False`` declares that the generated control is invariant across all physics
+    substeps in one control step, so the env may apply it once before a batched
+    backend step. State-feedback terms must override this declaration with ``True``.
     """
 
     def __init__(self, cfg: ActionTermCfg, env: ManagerBasedRlEnv):
@@ -152,11 +146,6 @@ class ActionManager(ManagerBase):
         """Return whether any active action term needs per-substep state feedback."""
         return any(term.requires_substep_state_feedback for term in self._terms.values())
 
-    @property
-    def requires_substep_action_updates(self) -> bool:
-        """Return whether controls must be prepared separately for each substep."""
-        return any(term.requires_substep_action_updates for term in self._terms.values())
-
     # Methods.
 
     def get_term(self, name: str) -> ActionTerm:
@@ -210,8 +199,8 @@ class ActionManager(ManagerBase):
         """Write processed actions to entity actuator targets.
 
         Called once per control step when all terms produce substep-invariant control.
-        For substep actions, the env calls this for every physics substep so all
-        terms retain their configured manager order.
+        If any term requires state feedback, the env calls this before every physics
+        substep so all terms retain their configured manager order.
         """
         for name, term in self._terms.items():
             try:
@@ -252,13 +241,6 @@ class ActionManager(ManagerBase):
                     "ActionManager term "
                     f"'{term_name}' requires_substep_state_feedback must be bool, "
                     f"got {type(feedback).__name__}."
-                )
-            updates = term.requires_substep_action_updates
-            if not isinstance(updates, bool):
-                raise TypeError(
-                    "ActionManager term "
-                    f"'{term_name}' requires_substep_action_updates must be bool, "
-                    f"got {type(updates).__name__}."
                 )
             self._term_names.append(term_name)
             self._terms[term_name] = term
