@@ -1,0 +1,102 @@
+# 交接：G1 后空翻 mimic 观测 + 关节初始角扰动 + 线速度 push（2026-11-03）
+
+过程记录：`TASK-flip-mimic.md`（v1，大部分已被取代）、`TASK-flip-mimic-v2.md`（当前任务，含第 7、8 节追加）、
+`VERIFY-flip-mimic.md`（执行方验收记录，含全部命令和日志路径）。本文件只写现状和下一步。
+
+## 用户决定（按时间）
+
+1. 第二档最初范围（过渡段参考、30% 站姿起跳、动作延迟/低通、参数 DR、观测噪声）**全部撤回**。
+2. 在 g157 基础上**只改观测**：actor 换成 MimicLite 形式 839 维，不加噪声和重力 bias；另外保留
+   `motion_joint_pos` 权重 0→0.5。仍用原 225 帧参考、从第 0 帧起跳。
+3. 原 npz 角速度存储约定有误（见“已知问题”）：本轮**不改**，与 g157 一致。
+4. `ref_root_pos_future_local` 采用 MimicLite 写法（`projected_yaw_quat` + z 取绝对高度）。
+5. simulator DR 是为了补仿真动力学不真实，所以**参数 DR 严禁**（摩擦/质量/COM/重力/kp/kd/armature/偏置）。
+   只加：**关节初始角** ±0.1 rad（根位姿、根速度、关节速度都不扰动）和**随机线速度 push**。
+6. 同步到 5090，按“5090 多跑”分工开训。
+
+## 代码
+
+- 分支 `claude/g1-flip-mimic-20261102`，HEAD `b89f604`，基于 `8763f24`。**未推送 GitHub**。
+  - 3090：worktree `/home/wsm/wang-sm/UniDR-flip-mimic`。
+  - air-5090：worktree `/home/user/wang-sm/UniDR-flip-mimic`（git bundle 经本机中转，SHA256 已核对）；
+    G1 网格和原 npz 从 `~/wang-sm/UniDR-g157` 复制，npz SHA256 `bd6785de…604d` 与 3090 一致。
+    5090 上三个单源 owner 的 Hydra 解析结果与 3090 逐字节一致（路径归一化后）。
+- 相对 `8763f24` 只改了 4 个源文件：`observation_manager.py`（可选 `history_lags`）、
+  `mimic_observations.py`（三个参考窗口项 + numpy `projected_yaw_quat`）、`motion_export.py`（manifest 布局）、
+  `synchronous.py`（只有根速度 push 时忽略后端 `geom_names` 差异）。`vendor/unisim` 无改动。
+  部署端：`deploy/unidr_g1_deploy/{bundle,observation,controller,math3d}.py`、`deploy/tools/record_golden.py`。
+- 新 owner（profile `mimic`）：`src/unilab/conf/ppo/task/g1_flip_tracking/` 下
+  `unidr_mimic.yaml`（共享）、`unidr_{isaacsim,isaacgym,genesis,motrix}_mimic.yaml`、
+  `unidr_{four,single}_gpu_mimic.yaml`、单源 `{genesis,motrix,isaacsim}_mimic.yaml`。
+
+## actor 839 维（全部无噪声）
+
+| 项 | 维度 | 内容 |
+|---|---|---|
+| `ref_joint_pos_future` | 8×29 | 参考关节角，步 `[-8,-4,-2,0,1,2,3,4]`，夹到 [0,224] |
+| `ref_root_ori_future_b` | 8×6 | 参考骨盆姿态相对机器人当前骨盆，rot6d 取前两列 |
+| `ref_root_pos_future_local` | 8×3 | 参考骨盆：xy 相对第 t 帧、z 绝对高度，旋到参考第 t 帧的 `projected_yaw_quat` |
+| `root_ang_vel_history` | 7×3 | 骨盆陀螺，lag `[0,1,2,3,4,8,16]`，最新在前 |
+| `projected_gravity_history` | 7×3 | 同上 |
+| `joint_pos_history` / `joint_vel_history` | 7×29 ×2 | 同上，约定同 157 维 |
+| `prev_actions` | 3×29 | 最近 3 次策略原始输出，reset 填 0 |
+
+reset 时历史用当前帧填满；部署端进入 MIMIC 时清历史、动作清零、再做朝向对齐。critic 286 维不变。
+
+## 当前在跑（2026-11-03 05:2x 启动，代码 `b89f604`）
+
+| 机器 | systemd 用户服务 | 任务 | 日志目录 |
+|---|---|---|---|
+| air-5090 | `unidr-mimic-flip-genesis-20261103` | 单源 genesis，4096 env，10000 轮（命令行覆盖，owner 默认 5000） | `~/wang-sm/UniDR-flip-mimic/logs/flip-mimic-train-20261103/genesis-mimic-10000/` |
+| air-5090 | `unidr-mimic-flip-isaacsim-20261103` | 单源 isaacsim，4096 env，10000 轮 | 同上 `isaacsim-mimic-10000/` |
+| air-5090 | `unidr-mimic-flip-motrix-20261103` | 单源 motrix，4096 env，10000 轮 | 同上 `motrix-mimic-10000/` |
+| 3090 | `unidr-mimic-flip-four-20261103` | 四源 `unidr_single_gpu_mimic`，每源 1024 env，10000 轮 | `/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-train-20261103/four-mimic-10000/` |
+
+每个目录有 `command.sh`（实际命令）和 `train.log`；checkpoint 在 `train/`，`save_interval=500`。
+05:20 的实测速度（取最近 15 轮的平均）：
+
+| 任务 | 每轮耗时 | 预计剩余时间 | 同后端 g157 的每轮耗时 |
+|---|---|---|---|
+| 5090 genesis | 2.87 s | 约 8 h | 2.20 s |
+| 5090 isaacsim | 5.48 s | 约 15 h | 3.71 s |
+| 5090 motrix | 2.94 s | 约 8 h | 2.28 s |
+| 3090 四源 | 6.84 s | 约 19 h | 5.6–6.8 s |
+
+5090 上三个任务同时跑，比 g157 那次慢一些，可能是因为 dreamer 刚停，GPU 还有其他进程在用。
+
+启动过程中出过一次问题：5090 上 genesis 和 isaacsim 首次启动时显存不够，因为用户的 dreamerv3 训练占了 24.6 GB。
+用户停掉 dreamer 之后，两个任务用同样的命令重启了，失败的那次保留在 `*-oom-attempt1/` 目录，里面没有 checkpoint。
+motrix 不受影响，从一开始就在跑，所以比另外两个早约 10 分钟。
+
+## 已有验收结果（冒烟级别，见 VERIFY）
+
+- 配置：5 对 (g157, mimic) 解析结果只差 actor 观测、`motion_joint_pos` 0→0.5、`joint_position_range`、`push_robot`
+  和四源子配置名；旧 owner 与改动前基线逐字节一致。
+- 四后端读回：关节初始角偏差最大 0.0998 rad；根位姿/速度偏差 ≤6e-8；push 增量 x/y ±0.2、z ±0.1 内，间隔 1.05–3.00 s。
+- 冒烟训练：单源三后端 64 env×20 轮，mimic 比 g157 每轮慢 1–15%；四源 2 env×2 轮通过。
+- 部署：839 维对拍观测最大误差 3.6e-7、动作 1.2e-6；含 4 次 autoreset 的对拍也通过；`deploy/tests` 86 通过 2 跳过；
+  sim2sim 流程跑通（冒烟策略不会翻）。
+- 非 slow 测试 2135 通过 1 失败（共享 venv 安装元数据路径不一致，环境问题）；Pyright 10 个错误与基线相同。
+
+## 已知问题与限制
+
+1. **原 npz 速度约定错误**：`body_ang_vel_w` 存的是 R·ω_world（复现误差 0.002），按正确约定空翻段第 71–168 帧最大差约 12 rad/s；
+   子 body `body_lin_vel_w` 也受影响。影响 `motion_body_ang_vel`/`motion_body_lin_vel` 奖励目标（g157 同样受影响），不影响 actor 观测。
+   本轮按用户决定未修。
+2. **`projected_yaw_quat` 没有消除空翻中的朝向跳变**：原参考上最大逐帧跳变 2.64 rad（第 116→117 帧），atan2 是 1.35 rad。
+   后空翻骨盆倒置时 x 轴水平投影指向身后，两种写法都会跳。该项只依赖参考和时间，训练与部署逐位一致，不造成 sim2real 偏差。
+   若要连续朝向，可改用骨盆 y 轴定朝向（会偏离 MimicLite）。
+3. push 生效的“物理层”证据只有 Isaac Gym 做了有/无 push 的成对对照（差 0.21 m/s，重复误差 3e-4）；
+   Genesis、Motrix、Isaac Sim 只证明了 push 增量正确写入公共状态。
+4. 部署 venv：本工作树离线装不上 cyclonedds，部署测试用 `/home/wsm/wang-sm/UniDR-real-deploy/deploy/.venv` + `PYTHONPATH=$PWD/deploy`。
+5. 被中止/作废的中间产物都保留了：`logs/flip-mimic-20261102/stopped-round1*/`（参数 DR 未提交改动）、
+   `v2/paused-before-yaw/`、`v2/paused-before-dr8/`、`v2/paused-at-8-4/`。
+
+## 下一步
+
+1. 训练监控：每 30 分钟只读查看四个训练（迭代、每轮耗时、reward、episode 长度、报错）。
+2. 训练完成后：各后端最新 checkpoint 导出 bundle → `record_golden` → parity → `sim2sim_video` 在 MuJoCo 中看是否翻成功，
+   并与 g157 同后端结果对比（这是本轮唯一改动观测/关节奖励/扰动的对照）。
+3. 待决定：是否修原 npz 速度约定（新 npz 或修转换器，会影响与 g157 的对照）；yaw 是否改为连续写法；
+   push 间隔 1–3 s 和关节扰动 ±0.1 是否调整；角速度 push 需要扩展 `vendor/unisim`（Isaac/Genesis/Motrix 目前不支持）。
+4. 分支未推送 GitHub；推送前先确认。
