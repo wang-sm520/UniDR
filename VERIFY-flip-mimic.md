@@ -39,6 +39,21 @@ Genesis 单源保留 5000 轮，Motrix/Isaac Sim 单源及四源保留 10000 轮
 task_name、输出目录、实验名没有额外差异。
 旧 `unidr_single_gpu_g157`、`genesis_g157` 与 `baseline/` **逐字节一致**。
 
+### v2 第 3 节：观测语义
+
+只加强 `tests/tasks/test_mimic_observations.py` 与 `tests/envs/test_flip_mimic.py`，
+未修改 005e8a5 的运行时语义。固定并逐值断言 8 项顺序、每项 step/lag 外层和分量内层、
+当前在前、传感历史 reset 当前帧填满、动作历史 reset 全零。
+用原始225帧资产检查 t=0、1、223、224 时三个窗口的夹取；姿态与局部位置使用独立矩阵计算。
+真实 MuJoCo 覆盖显式 partial reset 和 `env.step()` 内单行 autoreset，
+检查 terminal observation、reset observation、未重置行只推进一次和之后17步全部历史。
+动作 lag0 等于刚提交的 raw action（下一次策略调用的上一控制步），与 `last_action` 相同。
+
+`uv run --no-sync pytest -q tests/tasks/test_mimic_observations.py tests/envs/test_flip_mimic.py`：
+**19 passed**，`v2/section3-tests.log`。
+`uv run --no-sync pytest -q tests/managers/test_observation_history_lags.py tests/managers/test_observation_buffers_noise.py tests/managers/test_observation_partial_reset.py tests/envs/test_observation_partial_reset.py tests/training/test_sim2sim_resolver.py tests/envs/mdp/test_joint_position_action.py tests/base/test_np_env.py tests/envs/test_manager_based_rl_env.py`：
+**218 passed, 1 deselected**，`v2/section3-regression.log`。
+
 任务来源：仓库根目录 `TASK-flip-mimic.md`。工作分支：
 `claude/g1-flip-mimic-20261102`，基线 `8763f24`。本任务只做 smoke，
 不推送、不启动正式训练，不修改其他工作树、只读参考仓库或共享缓存。
