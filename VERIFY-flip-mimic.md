@@ -102,6 +102,10 @@ task_name、输出目录、实验名没有额外差异。
    按明确要求保留上游阈值/规则继续，不自行平滑或改变其他观测。
 2. 第4节将沿用g157的torso yaw对齐方式；仅本项局部参考位置使用projected yaw。
    合成settle扩展的骨盆位置保守保持末帧；正式原参考不启用任何扩展。
+3. 第8.4节启用push后，原四源检查因后端`geom_names`差异而拒绝构造。
+   采用最小例外：仅所有事件均为已知根速度push（或无事件）时忽略该元数据差异；
+   其他事件（包括未知自定义事件）继续严格比较，事件参数和源manifest不放宽。
+   源构造和四源checkpoint导出使用相同规则，不改owner、后端或仿真行为。
 
 ### v2 第 4 节：导出与部署
 
@@ -190,6 +194,101 @@ Isaac Gym的即时读回是IPC待提交状态，native setter在下一STEP提交
 初态差为0、无autoreset覆盖，证明原生仿真受影响。该STEP差异含物理演化，不作为push采样范围。
 其余后端为即时写入，全部无unsupported或静默跳过。
 原始读回与完整分布见`v2/dr8/*-readback-8-4-full.json`，精简表见`v2/dr8/readback-summary.json`。
+
+### v2 第 5 节：最终代码检查
+
+所有正式验收的Python命令经`v2/run-readonly.sh`运行：共享环境、其他工作树和
+`vendor/unisim`只读挂载，缓存/临时文件写入本工作树，显式`CUDA_VISIBLE_DEVICES=0`。
+训练用共享venv且`--no-sync`；部署用第4节记录的已有部署venv，不改共享安装。
+
+`run-readonly.sh env UV_NO_SYNC=1 make check`：Ruff格式/静态检查通过，mypy的156个
+source文件通过；Pyright **10 errors, 1 warning**，因而整体退出非0。
+三个报错源文件与基线`8763f24`逐字节一致，基线与当前Pyright输出归一化后完全相同。
+最终代码复跑结果相同，证据为`v2/final-make-check.log`、`v2/pyright-baseline-comparison.txt`、
+`v2/pyright-baseline-evidence.json`。另行完成`make check-tests`，通过。
+本轮未扩大范围修改这些基线类型问题。
+
+8.4最终owner下执行与`make test`相同的非slow集合：
+`run-readonly.sh uv run --no-sync env -u UV_PROJECT_ENVIRONMENT python -m pytest -m 'not slow'`，
+**2135 passed, 1 failed, 27 skipped, 859 deselected**，132.14秒，
+`v2/final-nonslow-tests.log`（包含四源修复新增3项回归）。唯一失败为
+`tests/base/test_backend_imports.py::test_unisim_dependency_uses_an_approved_source`：
+共享venv的editable metadata指向`/home/wsm/wang-sm/UniDR/vendor/unisim`，
+而实际导入和`UNILAB_LOCAL_UNISIM`均指向本工作树的vendor，检查要求二者相等。
+这是环境安装元数据限制；未改vendor或共享安装来消除此失败。
+
+此前全量检查曾缺少Go1、A2、Allegro和dance资产，已从已有只读来源复制37个缺失文件
+（32,705,927 bytes）到本树，全部SHA256核验、不覆盖已有文件、保持gitignored。
+清单`v2/assets-restored.json`；第一次全量结果20 failed、2113 passed是历史失败，不作为最终结果。
+CLI测试通过在uv选定解释器后清除`UV_PROJECT_ENVIRONMENT`避免继承错误的CLI环境假设。
+没有创建/更新PR，因此未运行`make test-all`和昂贵benchmark；slow测试未测。
+
+### v2 第 5 节：新owner训练与部署smoke
+
+最终单源批次为`v2/single-smokes-20261102T172829Z-2532307/`，代码`ab032cb`，
+共享owner SHA256为`9445deee26534ceb3c60679117c83d1edde22a0da20b8f9799c8e36f6d304181`。
+运行`bash logs/flip-mimic-20261102/v2/run-single-smokes.sh`，每组实际命令写在各目录
+`command.sh`，核心为`uv run --no-sync train --algo ppo --task g1_flip_tracking --sim <backend> --profile <g157|mimic> algo.num_envs=64 algo.max_iterations=20 training.no_play=true`，
+使用独立training/hydra目录，不覆盖save_interval。六组均完成20轮、退出0；
+actor由157变839，critic均286。120条逐轮TensorBoard采样和checkpoint路径见该批次`summary.json`。
+
+| 后端 | g157均值，秒/轮 | mimic均值，秒/轮 |
+| --- | ---: | ---: |
+| Genesis | 0.570538 | 0.593717 |
+| Motrix | 0.211718 | 0.244004 |
+| Isaac Sim | 1.666248 | 1.698913 |
+
+耗时只作本次相同小规模参数下的相对参考，不作性能承诺。第8节前的两批单源是历史证据，
+不作为新owner验收；被监督中断的四源结果作废并保留原日志。
+
+第8.4后首个四源命令在构造前失败（`v2/dr8-four-source-smoke.log`）：
+Isaac Sim/Gym/Genesis各只有`env.scene.entities.robot.geom_names`与common不同，
+Motrix无差异，完整定位文件`v2/dr8-four-source-behavior-diff.json`。
+旧检查仅在events为空时忽略此后端元数据；加入纯根速度push使它误判为行为差异。
+`6b64372`在源构造和导出验证中加入仅针对根速度push的例外，其他事件保持严格。
+真实owner回归先**2 failed, 1 passed**，修复后相关同步训练/导出测试
+**73 passed, 1 deselected**；日志`v2/dr8-four-source-{red,green}.log`。
+这不改变单源运行时或owner，因此六组新owner单源数据仍有效。
+
+修复后执行`uv run --no-sync python scripts/train_unidr.py task=g1_flip_tracking/unidr_single_gpu_mimic algo.num_envs=2 algo.max_iterations=2 training.no_play=true`
+并指定新目录`v2/dr8-four-source-smoke-fixed`及对应hydra目录，**退出0**。
+四个后端各2环境、每轮24步、2轮，共**384 transitions**（每源96），
+actor为839维、critic为286维，源IPC和PPO均通过严格float32检查。
+两轮耗时2.426243/2.100228秒，进程总墙钟23.66秒；精简证据
+`v2/dr8-four-source-smoke-fixed-summary.json`，原日志同名`.log`。
+进一步在`6b64372`导出该四源`model_1.pt`，16个实测样本的ONNX最大误差
+**1.341104507e-7**，保存`v2/dr8-four-source-bundle/`和`v2/dr8-four-source-export.log`，
+证明新的共享行为比较同时支持真实四源checkpoint导出。
+
+部署命令为`bash logs/flip-mimic-20261102/v2/dr8/run-deploy-acceptance.sh <新批次Genesis mimic training/model_19.pt>`，
+完整命令、日志、golden、bundle及视频保存在`v2/dr8-deploy-20261102T173227Z-2535969/`。
+导出64个实测样本的ONNX误差max **3.576278687e-7**；原参考225帧NPZ逐字节一致，
+SHA256为`bd6785de42e569deb0f680057c0ff62449d3d99058e3c0c1ce437c373e8b604d`。
+manifest含839布局、17/3历史容量、reset填充规则、projected yaw阈值0.1与绝对高度约定。
+
+普通golden录制224步；原生autoreset golden录制100步，reset位置为`[0,24,48,72,96]`，
+包含4次实际重置，每段都覆盖reset帧及后续3步。录制采用现有nominal回放覆盖：
+关闭push和初始关节扰动，actor不加噪声，依据实际传感器逐步重建部署观测。
+完整`deploy/tests`包含旧154、旧157 flip/dance及两组新839，共**86 passed, 2 skipped**；
+两项skip仅因新839不含torso项，不适用旧torso时延测试。
+
+| 对拍范围 | 最大观测绝对误差 | 最大动作绝对误差 |
+| --- | ---: | ---: |
+| 新839普通回放 | 3.57627869e-7 | 1.19209290e-6 |
+| 新839 autoreset回放 | 1.60187483e-7 | 3.57627869e-7 |
+| 全部旧/新case | 9.53674316e-7 | 5.72204590e-6 |
+
+全部小于1e-4。`sim2sim_video.py`使用新bundle、关闭自碰撞、目标角不裁剪、hold=0，
+完成224次策略推理和225帧视频，actor为839维，completed为true。
+视频`sim2sim/front-reference.mp4`为172,601 bytes；smoke策略最终未站稳，不宣称空翻成功。
+首次汇总脚本误把225帧等同于225次推理而失败；既有控制器在最后参考帧前结束推理，
+仅修正验证脚本为224次并重跑汇总，保留`summary.log`和`summary-retry-note.md`。
+实际导出、对拍、视频均一次成功。
+最终代码再次重跑owner diff，仍0个非预期差异，两个旧owner逐字节一致；
+最终`v2/dr8/owner-diff/summary.json`绑定`6b64372`和相同owner SHA256，
+日志`v2/final-owner-diff.log`。`git diff 8763f24 HEAD -- src/unilab/base src/unilab/envs src/unilab/managers/action_manager.py vendor/unisim`仍为空。
+文档契约检查最终**20 passed**（`v2/final-doc-tests-rerun.log`）；初次因报告中的
+裸`actor`等式被识别为CLI override失败，改为中文维度表述后通过，未改文档检查器。
 
 ## 第一轮历史记录（已由v2及第7/8节取代）
 
