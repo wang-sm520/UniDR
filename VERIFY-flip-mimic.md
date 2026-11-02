@@ -22,6 +22,23 @@
 流程偏离：上述三个 revert 使用 Git 自动生成的原始 message，未追加 Co-Authored-By；
 为遵守不重写历史的要求保留原提交。后续阶段提交均追加指定署名。
 
+### v2 第 2 节：owner
+
+建立 10 个对应 owner（共享 1、后端 4、四源 2、单源 3），仅 actor 和关节跟踪奖励改变。
+原参考为 225 帧 `flip_360_001__A304.npz`；8 项 noise 均为 null，actor corruption=false，
+无 gravity bias。critic、动作、采样、初始状态、事件、自碰撞与 g157 相同。
+Genesis 单源保留 5000 轮，Motrix/Isaac Sim 单源及四源保留 10000 轮；save_interval=500。
+
+运行 `uv run --no-sync python logs/flip-mimic-20261102/v2/compare_owners.py`（退出码0）。
+脚本分别调用实际单源 CLI / 四源脚本的 `--cfg job --resolve`，保存全部10份 YAML，
+逐 key 对比五对 owner。`owner-diff/*.diff.json` 为完整结构化 diff；
+`owner-diff/summary.json` 为汇总。五对均 **0 个非预期差异**。
+非 actor 差异逐条为：每对 `reward.motion_joint_pos.weight: 0→0.5`；
+两个四源 owner 各自 `unidr.sources[0].task`、`[1].task`、`[2].task`、`[3].task`
+的后缀 `_g157→_mimic`（依次 Isaac Sim、Isaac Gym、Genesis、Motrix）。
+task_name、输出目录、实验名没有额外差异。
+旧 `unidr_single_gpu_g157`、`genesis_g157` 与 `baseline/` **逐字节一致**。
+
 任务来源：仓库根目录 `TASK-flip-mimic.md`。工作分支：
 `claude/g1-flip-mimic-20261102`，基线 `8763f24`。本任务只做 smoke，
 不推送、不启动正式训练，不修改其他工作树、只读参考仓库或共享缓存。

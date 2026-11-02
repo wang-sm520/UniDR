@@ -1,0 +1,24 @@
+# @package _global_
+defaults:
+  - /task/g1_flip_tracking/unidr_four_gpu_mimic
+  - _self_
+
+unidr:
+  learner_device: cuda:0
+  sources:
+    - name: isaacsim
+      task: g1_flip_tracking/unidr_isaacsim_mimic
+      device: cuda:0
+      env_overrides: {isaacsim_device_id: 0}
+    - name: isaacgym
+      task: g1_flip_tracking/unidr_isaacgym_mimic
+      device: cuda:0
+      env_overrides: {isaacgym_device_id: 0}
+    - name: genesis
+      task: g1_flip_tracking/unidr_genesis_mimic
+      device: cuda:0
+      env_overrides: {genesis_device_id: 0}
+    - name: motrix
+      task: g1_flip_tracking/unidr_motrix_mimic
+      device: cpu
+      env_overrides: {}

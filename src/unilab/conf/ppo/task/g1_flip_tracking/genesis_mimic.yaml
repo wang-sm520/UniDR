@@ -1,0 +1,10 @@
+# @package _global_
+# Single-source Genesis flip with the deterministic 839-D actor.
+defaults:
+  - /task/g1_flip_tracking/unidr_genesis_mimic
+  - _self_
+
+algo:
+  num_envs: 4096
+  max_iterations: 5000
+  save_interval: 500
