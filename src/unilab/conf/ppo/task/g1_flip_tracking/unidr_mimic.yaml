@@ -4,10 +4,6 @@ defaults:
   - /task/g1_flip_tracking/unidr
   - _self_
 
-reward:
-  motion_joint_pos:
-    weight: 0.5
-
 env:
   actions:
     joint_pos:

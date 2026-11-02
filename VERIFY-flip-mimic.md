@@ -119,12 +119,6 @@ reset 只清理选定环境，策略动作历史始终保存 raw 输出；目标
 只读复制已有Go2网格到本树后全过。日志 `stage24/regression{,-assets-restored}.log`。
 新增返回类型的 mypy 错误已修复，最终 mypy、pyright、ruff 全过，日志同目录。
 
-### 2.5 奖励
-
-仅新 owner 的 `reward.motion_joint_pos.weight` 从0改为 **0.5**。
-Hydra compose 后与 `unidr_g157` 整个 reward 字典比较，除这一数值外完全相同；
-断言通过，日志 `logs/flip-mimic-20261102/stage25-rewards.log`。
-
 ## 待监督确认
 
 1. MimicLite `tasks/observations/common.py` 中部分 `noise_std` 实为均匀半径或
