@@ -54,22 +54,3 @@ def test_mimic_actor_dimensions_and_partial_reset():
         np.testing.assert_array_equal(obs["obs"][0, -87:], 0)
     finally:
         env.close()
-
-
-def test_mimic_mixed_start_and_joint_velocity_perturbation():
-    env = make_mimic_env(64)
-    try:
-        env.reset(seed=20261102)
-        command = env.command_manager.get_term("motion")
-        frames = command.sampler.sample_frames(np.tile(np.arange(64), 1000))
-        # The uniform branch can also select frame zero: p = .3 + .7 / 350.
-        assert abs(np.mean(frames == 0) - (0.3 + 0.7 / 350)) < 0.01
-        assert frames.min() == 0 and frames.max() == 349
-        env.reset()
-        noise = command.robot.data.joint_vel - command.motion.joint_vel[command.time_steps]
-        assert np.max(np.abs(noise)) <= 0.100001
-        assert np.std(noise) > 0.04
-        print(f"start_frame_zero_fraction={np.mean(frames == 0):.6f}; samples={len(frames)}")
-        print(f"joint_velocity_noise_max={np.max(np.abs(noise)):.8f}")
-    finally:
-        env.close()

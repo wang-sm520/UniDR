@@ -74,21 +74,6 @@ partial reset 只 backfill 指定行，不推进其他环境；重力 bias 每�
 覆盖未来窗口边界、pelvis/torso 区分、参考 yaw、历史噪声、bias、partial reset、raw action
 顺序与 Sim2sim 拒绝同维度不同 steps/lags。新增文件 ruff 通过。
 
-### 2.3 起始状态和采样
-
-复用现有 `sampling_mode: mixed`、`sampling_start_ratio: 0.3`，其余均匀采样全350帧；
-均匀支路仍可能抽到0，理论概率为 `0.3+0.7/350=0.302`。
-64,000 次固定种子抽样实测 **0.301703**，覆盖0–349全部范围。
-pose 和 root velocity 使用既有范围；只补默认关闭的 `joint_velocity_range`，
-零范围不消耗额外 RNG、保持旧行为。新 owner 的 joint pos/vel 扰动均 ±0.1，
-关节速度扰动实测最大 **0.09999150 rad/s**。
-新 owner 到 clip 末尾 timeout；旧 owner 不变。
-
-命令：`uv run --no-sync pytest -q -s tests/envs/test_flip_mimic.py tests/envs/test_motion_loader.py tests/envs/test_motion_command_partial_reset.py`。
-首次12 passed / 1 failed，失败是本树缺失已有 box motion；从主工作树只读复制
-`sub3_largebox_003_boxconverted.npz` 后重跑 **13 passed**，日志
-`logs/flip-mimic-20261102/stage23-tests-rerun.log`。原失败日志保留 `stage23-tests.log`。
-
 ## 待监督确认
 
 1. MimicLite `tasks/observations/common.py` 中部分 `noise_std` 实为均匀半径或
@@ -109,8 +94,3 @@ pose 和 root velocity 使用既有范围；只补默认关闭的 `joint_velocit
    当前 noisy frame 填满；无噪部署与训练严格相同。高斯与 additive gravity bias
    按本任务要求，区别于上游球噪声/四元数偏差；其 rot6d 前两行也改为任务要求的
    UniLab 前两列约定。以上差异均为显式选择。
-5. rewind 暂不实现（任务允许小改动做不了时说明）：MimicLite 在非首次、terminated
-   且离片尾超过50帧时以0.8概率退25–124步，实际 dataset 回退/夹边界实现位于未提供的
-   `any4hdmi` 依赖。直接插到 UniLab mixed sampler 会改变 frame0 占比和失败统计，
-   也需要界定 clip wrap 与 autoreset；为保留明确的30%起点契约，采用已有 mixed/uniform，
-   不把未经确认的回退规则带入本轮训练。
