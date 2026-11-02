@@ -17,7 +17,6 @@ from unilab.utils.rotation import (
     np_quat_apply_inverse_batched,
     np_quat_conjugate_batched,
     np_quat_mul_batched,
-    np_yaw_quat,
 )
 
 from .manager_terms import _command
@@ -28,6 +27,28 @@ if TYPE_CHECKING:
 
 FUTURE_STEPS = (-8, -4, -2, 0, 1, 2, 3, 4)
 HISTORY_LAGS = (0, 1, 2, 3, 4, 8, 16)
+
+
+def projected_yaw_quat(quat: np.ndarray, x_axis_xy_threshold: float = 0.1) -> np.ndarray:
+    """MimicLite heading from projected x, or signed z when x is nearly vertical.
+
+    Input is a unit quaternion in wxyz order. The strict threshold and fallback
+    sign match mimic_lite.tasks.transforms.projected_yaw_quat. Keep the standalone
+    deployment implementation numerically identical; parity tests cover both.
+    """
+    w, x, y, z = np.moveaxis(np.asarray(quat, dtype=np.float64), -1, 0)
+    x_axis_xy = np.stack((1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z)), axis=-1)
+    x_axis_z = 2.0 * (x * z - w * y)
+    z_axis_xy = np.stack((2.0 * (x * z + w * y), 2.0 * (y * z - w * x)), axis=-1)
+    fallback = np.where((x_axis_z < 0.0)[..., None], z_axis_xy, -z_axis_xy)
+    heading = np.where(
+        (np.linalg.norm(x_axis_xy, axis=-1) > x_axis_xy_threshold)[..., None],
+        x_axis_xy,
+        fallback,
+    )
+    half_yaw = 0.5 * np.arctan2(heading[..., 1], heading[..., 0])
+    zeros = np.zeros_like(half_yaw)
+    return np.stack((np.cos(half_yaw), zeros, zeros, np.sin(half_yaw)), axis=-1)
 
 
 class _FutureReference(ManagerTermBase):
@@ -97,7 +118,7 @@ class ref_root_ori_future_b(_FutureReference):
 
 
 class ref_root_pos_future_local(_FutureReference):
-    """Reference displacement from t, expressed in the reference t pelvis yaw frame."""
+    """Reference xy relative to t, absolute height, in the projected reference yaw."""
 
     def __call__(
         self,
@@ -109,8 +130,9 @@ class ref_root_pos_future_local(_FutureReference):
         command = self.command
         motion = command.motion
         pelvis = self._root_body_idx
-        current_pos = motion.body_pos_w[command.time_steps, pelvis]
-        current_yaw = np_yaw_quat(motion.body_quat_w[command.time_steps, pelvis])
+        current_pos = motion.body_pos_w[command.time_steps, pelvis].copy()
+        current_pos[:, 2] = 0.0
+        current_yaw = projected_yaw_quat(motion.body_quat_w[command.time_steps, pelvis])
         displacement = motion.body_pos_w[self._frames(), pelvis] - current_pos[:, None, :]
         local = np_quat_apply_inverse_batched(current_yaw[:, None, :], displacement)
         return local.reshape(self.num_envs, -1)

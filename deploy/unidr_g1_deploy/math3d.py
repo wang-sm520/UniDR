@@ -55,6 +55,28 @@ def yaw_quat(q: np.ndarray) -> np.ndarray:
     return quat_from_axis_angle((0.0, 0.0, 1.0), yaw)
 
 
+def projected_yaw_quat(quat: np.ndarray, x_axis_xy_threshold: float = 0.1) -> np.ndarray:
+    """MimicLite heading from projected x, or signed z when x is nearly vertical.
+
+    Input is a unit quaternion in wxyz order. The strict threshold and fallback
+    sign match mimic_lite.tasks.transforms.projected_yaw_quat. Keep the standalone
+    deployment implementation numerically identical; parity tests cover both.
+    """
+    w, x, y, z = np.moveaxis(np.asarray(quat, dtype=np.float64), -1, 0)
+    x_axis_xy = np.stack((1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z)), axis=-1)
+    x_axis_z = 2.0 * (x * z - w * y)
+    z_axis_xy = np.stack((2.0 * (x * z + w * y), 2.0 * (y * z - w * x)), axis=-1)
+    fallback = np.where((x_axis_z < 0.0)[..., None], z_axis_xy, -z_axis_xy)
+    heading = np.where(
+        (np.linalg.norm(x_axis_xy, axis=-1) > x_axis_xy_threshold)[..., None],
+        x_axis_xy,
+        fallback,
+    )
+    half_yaw = 0.5 * np.arctan2(heading[..., 1], heading[..., 0])
+    zeros = np.zeros_like(half_yaw)
+    return np.stack((np.cos(half_yaw), zeros, zeros, np.sin(half_yaw)), axis=-1)
+
+
 def quat_rotate_inverse(q: np.ndarray, v: np.ndarray) -> np.ndarray:
     """Express world vector ``v`` in the frame of ``q``."""
     qv = np.concatenate((np.zeros(np.shape(v)[:-1] + (1,)), v), axis=-1)

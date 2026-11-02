@@ -65,7 +65,9 @@ def test_future_orientation_uses_current_robot_frame_and_unilab_rot6d(reference)
     np.testing.assert_allclose(term(env), expected.reshape(2, 48), atol=2e-7)
 
 
-def test_future_position_uses_reference_current_yaw_and_displacement(reference) -> None:
+def test_future_position_uses_reference_current_yaw_xy_displacement_and_absolute_height(
+    reference,
+) -> None:
     env, command = reference
     yaw = 0.11 * np.arange(10)
     command.motion.body_quat_w[:, 1, 0] = np.cos(yaw / 2)
@@ -80,14 +82,14 @@ def test_future_position_uses_reference_current_yaw_and_displacement(reference) 
     dx = frames - current
     dy = 0.2 * (frames**2 - current**2)
     c, s = np.cos(yaw[current]), np.sin(yaw[current])
-    expected = np.stack((c * dx + s * dy, -s * dx + c * dy, 0.1 * dx), axis=-1)
+    expected = np.stack((c * dx + s * dy, -s * dx + c * dy, 30 + 0.1 * frames), axis=-1)
     result = term(env)
     np.testing.assert_allclose(result, expected.reshape(2, 24), atol=2e-6)
     command.robot_body_quat_w[:] = [0, 1, 0, 0]
     np.testing.assert_array_equal(term(env), result)
 
 
-@pytest.mark.parametrize("times", [(0, 1), (223, 224)])
+@pytest.mark.parametrize("times", [(0, 1), (189, 191), (206, 208), (223, 224)])
 def test_original_225_frame_reference_clamps_all_future_windows(reference, times) -> None:
     env, command = reference
     # NPZ body 0 is world, body 1 is pelvis; the fixture also binds pelvis at index 1.
@@ -114,8 +116,16 @@ def test_original_225_frame_reference_clamps_all_future_windows(reference, times
     current_rotation = Rotation.from_quat(
         motion.body_quat_w[np.array(times), 1][:, [1, 2, 3, 0]]
     ).as_matrix()
-    yaw = np.arctan2(current_rotation[:, 1, 0], current_rotation[:, 0, 0])
-    displacement = motion.body_pos_w[frames, 1] - motion.body_pos_w[np.array(times), 1][:, None]
+    heading = current_rotation[:, :2, 0].copy()
+    vertical = np.linalg.norm(heading, axis=-1) <= 0.1
+    heading[vertical] = (
+        current_rotation[vertical, :2, 2]
+        * np.where(current_rotation[vertical, 2, 0] < 0, 1, -1)[:, None]
+    )
+    yaw = np.arctan2(heading[:, 1], heading[:, 0])
+    anchor = motion.body_pos_w[np.array(times), 1].copy()
+    anchor[:, 2] = 0
+    displacement = motion.body_pos_w[frames, 1] - anchor[:, None]
     expected = np.stack(
         [Rotation.from_euler("z", -angle).apply(delta) for angle, delta in zip(yaw, displacement)]
     )

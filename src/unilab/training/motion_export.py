@@ -124,6 +124,12 @@ def _resolved_contract(env: Any, cfg: DictConfig) -> dict[str, Any]:
                 owner=OmegaConf.to_container(cfg.env.observations[group].terms[name], resolve=True),
             )
         )
+        if name == "ref_root_pos_future_local":
+            layout[-1].update(
+                yaw_method="projected_yaw_quat",
+                x_axis_xy_threshold=0.1,
+                z_convention="absolute_height",
+            )
         offset += width
     if offset != env.obs_groups_spec["obs"]:
         raise ValueError("Resolved observation layout does not match policy input")

@@ -49,10 +49,50 @@ task_name、输出目录、实验名没有额外差异。
 检查 terminal observation、reset observation、未重置行只推进一次和之后17步全部历史。
 动作 lag0 等于刚提交的 raw action（下一次策略调用的上一控制步），与 `last_action` 相同。
 
-`uv run --no-sync pytest -q tests/tasks/test_mimic_observations.py tests/envs/test_flip_mimic.py`：
+`uv run --no-sync pytest -q tests/tasks/test_mimic_observations.py tests/envs/test_flip_mimic.py tests/managers/test_observation_history_lags.py`：
 **19 passed**，`v2/section3-tests.log`。
 `uv run --no-sync pytest -q tests/managers/test_observation_history_lags.py tests/managers/test_observation_buffers_noise.py tests/managers/test_observation_partial_reset.py tests/envs/test_observation_partial_reset.py tests/training/test_sim2sim_resolver.py tests/envs/mdp/test_joint_position_action.py tests/base/test_np_env.py tests/envs/test_manager_based_rl_env.py`：
 **218 passed, 1 deselected**，`v2/section3-regression.log`。
+
+### v2 追加：第 7.1 节
+
+监督追加说明的 HEAD 为 `efdb3bb`。保留第4节未提交改动，先单独修正
+`ref_root_pos_future_local`：参考 pelvis 的 xy 相对当前帧，z 为绝对高度；
+参考当前姿态使用 MimicLite 的 `projected_yaw_quat`，x 轴水平投影范数严格大于0.1时取x，
+否则取z轴投影并按x轴z分量符号取反。其他 yaw 用途及 `ref_root_ori_future_b` 不变。
+训练/deploy各保留一份独立 NumPy 实现；manifest 记录 `yaw_method=projected_yaw_quat`、
+`x_axis_xy_threshold=0.1`、`z_convention=absolute_height`。
+
+225帧原参考 + 4096随机姿态 + 36个x轴近竖直用例，共4357个，float32/float64输入均
+训练与部署 **逐位一致**。正常导入 MimicLite 因 `active_adaptation` 缺失失败；
+从只读原仓库提取未修改的函数AST，并从上游固定提交 `b6a6b3f` 下载其真实数学依赖到本树日志，
+仅加载 `projected_yaw_quat`、`quat_rotate`、`quat_from_yaw`，未加载仿真器。
+与原Torch函数最大绝对误差：float32 **2.795406112e-7**，float64 **7.771561172e-16**。
+来源hash、逐类误差及最大跳变位置见 `v2/mimiclite-projected-yaw-parity.json`；
+复现命令 `uv run --no-sync python logs/flip-mimic-20261102/v2/compare_mimiclite_projected_yaw.py`。
+
+原225帧最大相邻yaw跳变：旧atan2 **1.351009 rad**，新projected **2.642820 rad**；
+原MimicLite Torch函数同为 **2.642820 rad**，最大位于116→117帧（fallback切换为x轴）。
+这是按指定上游规则复现的结果，并非跳变减小。初测误加“新跳变更小”断言导致1失败；
+删除任务未要求的假设，保留逐值语义验收，初测日志 `section71-tests-initial.log`。
+新增测试含手算竖直姿态、独立SciPy旋转矩阵和原参考夹取；
+`uv run --no-sync pytest -q -s tests/tasks/test_mimic_projected_yaw.py tests/tasks/test_mimic_observations.py tests/envs/test_flip_mimic.py tests/managers/test_observation_history_lags.py`：
+**30 passed**，`section71-tests-final.log`；四个本节代码/测试文件ruff通过。
+重新执行 owner diff，五对仍为 **0个非预期差异**，两份旧owner仍逐字节一致；
+日志 `v2/owner-diff-after71.log`，完整diff仍在 `v2/owner-diff/`。
+
+#### 已知问题（v2）
+
+监督指出原npz的 `body_ang_vel_w` / 子body `body_lin_vel_w` 坐标约定有误
+（存为 R·ω_world，空翻段最大差约12 rad/s），影响速度奖励目标而不影响actor。
+本轮按用户决定保留原参考和速度奖励，与g157一致；未独立复测该速度误差。
+
+#### 待监督确认（v2）
+
+1. projected yaw在原参考上最大跳变反而增大，已与原Torch函数核对一致。
+   按明确要求保留上游阈值/规则继续，不自行平滑或改变其他观测。
+2. 第4节将沿用g157的torso yaw对齐方式；仅本项局部参考位置使用projected yaw。
+   合成settle扩展的骨盆位置保守保持末帧；正式原参考不启用任何扩展。
 
 任务来源：仓库根目录 `TASK-flip-mimic.md`。工作分支：
 `claude/g1-flip-mimic-20261102`，基线 `8763f24`。本任务只做 smoke，
