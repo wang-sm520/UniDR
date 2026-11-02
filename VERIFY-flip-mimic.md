@@ -16,7 +16,7 @@
 为空；`mimic_actions.py` 与 `test_mimic_action_timing.py` 已删除。
 回归命令为 `uv run --no-sync pytest -q tests/envs/test_flip_mimic.py tests/envs/test_motion_loader.py tests/envs/test_motion_command_partial_reset.py tests/managers/test_observation_history_lags.py`。
 结果 **22 passed**，日志位于 `logs/flip-mimic-20261102/v2/section1-regression-rerun.log`。
-首个命令因误写不存在的 `tests/managers/test_action_manager.py` 未收集测试，保留于
+首个命令因误写不存在的 action-manager 测试文件而未收集测试，保留于
 `section1-regression.log`；修正路径后重跑。
 
 流程偏离：上述三个 revert 使用 Git 自动生成的原始 message，未追加 Co-Authored-By；
@@ -118,6 +118,17 @@ golden新增真实gyro、previous raw action、reset标志，默认不reset行�
 `PYTHONPATH=$PWD/deploy UV_PROJECT_ENVIRONMENT=<该venv> uv run --no-sync --project deploy python ...`
 运行本树部署代码；未安装/改写共享环境。详见 `v2/deploy-venv.log`。
 
+### v2 第 5 节：smoke中的dtype修正
+
+首轮六组单源均完成64环境×20轮，但严格四源IPC和导出检查暴露了7.1的dtype回归：
+projected yaw计算使用float64，局部位置输出使step actor观测升为float64。
+单源RSL适配器会转float32，因而不能替代严格IPC验收。
+复现 `uv run --no-sync pytest -q tests/envs/test_flip_mimic.py::test_mimic_actor_dimensions_and_partial_reset`：
+新增真实step dtype断言失败（shape仍为2×839），`v2/obs-dtype-red.log`。
+修复仅在本观测项输出端恢复float32；两个projected yaw函数仍保持逐位一致，语义/owner不变。
+回归覆盖reset、step、partial reset和autoreset返回dtype。
+首轮失败日志保留为 `v2/four-source-smoke.log`、`v2/export-genesis-mimic.log`，后续使用新目录重跑。
+
 任务来源：仓库根目录 `TASK-flip-mimic.md`。工作分支：
 `claude/g1-flip-mimic-20261102`，基线 `8763f24`。本任务只做 smoke，
 不推送、不启动正式训练，不修改其他工作树、只读参考仓库或共享缓存。
@@ -199,8 +210,8 @@ partial reset 只 backfill 指定行，不推进其他环境；重力 bias 每�
    不把它报告为与上游噪声分布完全相同。
 2. MimicLite `JointPosition` 的 delay 单位是物理子步，reset 时采样整数
    `[1,3]`，alpha reset 时采样 `[0.8,1.0]` 并逐物理子步低通原始动作。
-   “部署无延迟、alpha=1 在训练分布内”与严格 delay `[1,3]` 冲突：
-   alpha=1 是连续分布边界，无延迟不在其支持集。采用指定训练参数，部署保持
+   “部署无延迟、alpha 为1在训练分布内”与严格 delay `[1,3]` 冲突：
+   alpha 为1是连续分布边界，无延迟不在其支持集。采用指定训练参数，部署保持
    无人为延迟/滤波，并明确列为分布边界差异，不擅自扩大训练范围。
 3. smoothstep 的静止端接原运动片段，保留原速度与静止末尾的要求导致接缝
    关节速度跳变 0.581654 / 0.392323 rad/s；新段使用每个 body 的

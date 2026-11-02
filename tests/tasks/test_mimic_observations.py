@@ -84,6 +84,7 @@ def test_future_position_uses_reference_current_yaw_xy_displacement_and_absolute
     c, s = np.cos(yaw[current]), np.sin(yaw[current])
     expected = np.stack((c * dx + s * dy, -s * dx + c * dy, 30 + 0.1 * frames), axis=-1)
     result = term(env)
+    assert result.dtype == np.float32
     np.testing.assert_allclose(result, expected.reshape(2, 24), atol=2e-6)
     command.robot_body_quat_w[:] = [0, 1, 0, 0]
     np.testing.assert_array_equal(term(env), result)

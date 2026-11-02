@@ -135,4 +135,6 @@ class ref_root_pos_future_local(_FutureReference):
         current_yaw = projected_yaw_quat(motion.body_quat_w[command.time_steps, pelvis])
         displacement = motion.body_pos_w[self._frames(), pelvis] - current_pos[:, None, :]
         local = np_quat_apply_inverse_batched(current_yaw[:, None, :], displacement)
-        return local.reshape(self.num_envs, -1)
+        # Heading projection uses float64 in both independent implementations.
+        # Preserve the environment/IPC float32 observation contract at this seam.
+        return local.reshape(self.num_envs, -1).astype(np.float32, copy=False)

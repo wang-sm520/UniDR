@@ -94,6 +94,8 @@ def test_mimic_actor_dimensions_and_partial_reset():
         obs, _ = env.reset(seed=47)
         assert env.obs_groups_spec == {"obs": 839, "critic": 286}
         assert obs["obs"].shape == (2, 839)
+        assert obs["obs"].dtype == np.float32
+        assert obs["critic"].dtype == np.float32
         manager = env.observation_manager
         assert manager.active_terms["actor"] == [
             "ref_joint_pos_future",
@@ -126,6 +128,7 @@ def test_mimic_actor_dimensions_and_partial_reset():
         for step in range(20):
             raw_action = _raw_action(step)
             state = env.step(raw_action)
+            assert state.obs["obs"].dtype == np.float32
             assert not np.any(state.terminated | state.truncated)
             # This returned observation feeds the next policy call: lag 0 is the raw
             # output just submitted to step(), exactly the g157 last_action convention.
@@ -137,6 +140,7 @@ def test_mimic_actor_dimensions_and_partial_reset():
         before = {key: buf.buffer.copy() for key, buf in history.items()}
         obs, _ = env.reset(env_ids=np.array([0], dtype=np.int32))
         assert obs["obs"].shape == (1, 839)
+        assert obs["obs"].dtype == np.float32
         for key, buf in history.items():
             np.testing.assert_array_equal(buf.buffer[1], before[key][1])
             np.testing.assert_array_equal(
@@ -182,6 +186,7 @@ def test_mimic_step_autoreset_preserves_terminal_observation_and_refills_history
         state = env.step(raw_action)
         assert terminal_frames is not None
         np.testing.assert_array_equal(state.terminated, [True, False])
+        assert state.obs["obs"].dtype == np.float32
         np.testing.assert_array_equal(state.info["_final_observation"], [True, False])
         assert state.final_observation is not None
         _append_frames(records, terminal_frames)
