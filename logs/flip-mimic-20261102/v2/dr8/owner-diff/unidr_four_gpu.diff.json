@@ -1,0 +1,462 @@
+[
+  {
+    "key": "env.commands.motion.params.joint_position_range[0]",
+    "g157": 0.0,
+    "mimic": -0.1
+  },
+  {
+    "key": "env.commands.motion.params.joint_position_range[1]",
+    "g157": 0.0,
+    "mimic": 0.1
+  },
+  {
+    "key": "env.events.push_robot.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.envs.mdp.push_by_setting_velocity"
+  },
+  {
+    "key": "env.events.push_robot.interval_range_s",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      1.0,
+      3.0
+    ]
+  },
+  {
+    "key": "env.events.push_robot.is_global_time",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": false
+  },
+  {
+    "key": "env.events.push_robot.mode",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "interval"
+  },
+  {
+    "key": "env.events.push_robot.params.velocity_range.pitch",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "key": "env.events.push_robot.params.velocity_range.roll",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "key": "env.events.push_robot.params.velocity_range.x",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      -0.2,
+      0.2
+    ]
+  },
+  {
+    "key": "env.events.push_robot.params.velocity_range.y",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      -0.2,
+      0.2
+    ]
+  },
+  {
+    "key": "env.events.push_robot.params.velocity_range.yaw",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "key": "env.events.push_robot.params.velocity_range.z",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      -0.1,
+      0.1
+    ]
+  },
+  {
+    "key": "env.observations.actor.enable_corruption",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": false
+  },
+  {
+    "key": "env.observations.actor.terms.actions",
+    "g157": {
+      "func": "unilab.envs.mdp.last_action"
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.base_ang_vel",
+    "g157": {
+      "func": "unilab.envs.mdp.builtin_sensor",
+      "params": {
+        "sensor_name": "pelvis_gyro"
+      }
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.command",
+    "g157": {
+      "func": "unilab.envs.mdp.generated_commands",
+      "params": {
+        "command_name": "motion"
+      }
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.joint_pos",
+    "g157": {
+      "func": "unilab.tasks.motion_tracking.common.manager_terms.motion_joint_pos_rel",
+      "params": {
+        "command_name": "motion"
+      }
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.joint_pos_history.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.tasks.motion_tracking.common.manager_terms.motion_joint_pos_rel"
+  },
+  {
+    "key": "env.observations.actor.terms.joint_pos_history.history_lags",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      8,
+      16
+    ]
+  },
+  {
+    "key": "env.observations.actor.terms.joint_pos_history.noise",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.joint_pos_history.params.command_name",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "motion"
+  },
+  {
+    "key": "env.observations.actor.terms.joint_vel",
+    "g157": {
+      "func": "unilab.envs.mdp.joint_vel_rel"
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.joint_vel_history.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.envs.mdp.joint_vel_rel"
+  },
+  {
+    "key": "env.observations.actor.terms.joint_vel_history.history_lags",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      8,
+      16
+    ]
+  },
+  {
+    "key": "env.observations.actor.terms.joint_vel_history.noise",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.motion_anchor_ori_b",
+    "g157": {
+      "func": "unilab.tasks.motion_tracking.common.manager_terms.motion_anchor_ori_b",
+      "params": {
+        "command_name": "motion"
+      }
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.prev_actions.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.envs.mdp.last_action"
+  },
+  {
+    "key": "env.observations.actor.terms.prev_actions.history_lags",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      0,
+      1,
+      2
+    ]
+  },
+  {
+    "key": "env.observations.actor.terms.prev_actions.noise",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.projected_gravity.func",
+    "g157": "unilab.envs.mdp.projected_gravity",
+    "mimic": {
+      "__missing__": true
+    }
+  },
+  {
+    "key": "env.observations.actor.terms.projected_gravity_history.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.envs.mdp.projected_gravity"
+  },
+  {
+    "key": "env.observations.actor.terms.projected_gravity_history.history_lags",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      8,
+      16
+    ]
+  },
+  {
+    "key": "env.observations.actor.terms.projected_gravity_history.noise",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.ref_joint_pos_future.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.tasks.motion_tracking.common.mimic_observations.ref_joint_pos_future"
+  },
+  {
+    "key": "env.observations.actor.terms.ref_joint_pos_future.noise",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.ref_joint_pos_future.params.command_name",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "motion"
+  },
+  {
+    "key": "env.observations.actor.terms.ref_joint_pos_future.params.future_steps",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      -8,
+      -4,
+      -2,
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  {
+    "key": "env.observations.actor.terms.ref_root_ori_future_b.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.tasks.motion_tracking.common.mimic_observations.ref_root_ori_future_b"
+  },
+  {
+    "key": "env.observations.actor.terms.ref_root_ori_future_b.noise",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.ref_root_ori_future_b.params.command_name",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "motion"
+  },
+  {
+    "key": "env.observations.actor.terms.ref_root_ori_future_b.params.future_steps",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      -8,
+      -4,
+      -2,
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  {
+    "key": "env.observations.actor.terms.ref_root_pos_future_local.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.tasks.motion_tracking.common.mimic_observations.ref_root_pos_future_local"
+  },
+  {
+    "key": "env.observations.actor.terms.ref_root_pos_future_local.noise",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.ref_root_pos_future_local.params.command_name",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "motion"
+  },
+  {
+    "key": "env.observations.actor.terms.ref_root_pos_future_local.params.future_steps",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      -8,
+      -4,
+      -2,
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  {
+    "key": "env.observations.actor.terms.root_ang_vel_history.func",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "unilab.envs.mdp.builtin_sensor"
+  },
+  {
+    "key": "env.observations.actor.terms.root_ang_vel_history.history_lags",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      8,
+      16
+    ]
+  },
+  {
+    "key": "env.observations.actor.terms.root_ang_vel_history.noise",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": null
+  },
+  {
+    "key": "env.observations.actor.terms.root_ang_vel_history.params.sensor_name",
+    "g157": {
+      "__missing__": true
+    },
+    "mimic": "pelvis_gyro"
+  },
+  {
+    "key": "reward.motion_joint_pos.weight",
+    "g157": 0.0,
+    "mimic": 0.5
+  },
+  {
+    "key": "unidr.sources[0].task",
+    "g157": "g1_flip_tracking/unidr_isaacsim_g157",
+    "mimic": "g1_flip_tracking/unidr_isaacsim_mimic"
+  },
+  {
+    "key": "unidr.sources[1].task",
+    "g157": "g1_flip_tracking/unidr_isaacgym_g157",
+    "mimic": "g1_flip_tracking/unidr_isaacgym_mimic"
+  },
+  {
+    "key": "unidr.sources[2].task",
+    "g157": "g1_flip_tracking/unidr_genesis_g157",
+    "mimic": "g1_flip_tracking/unidr_genesis_mimic"
+  },
+  {
+    "key": "unidr.sources[3].task",
+    "g157": "g1_flip_tracking/unidr_motrix_g157",
+    "mimic": "g1_flip_tracking/unidr_motrix_mimic"
+  }
+]

@@ -3,10 +3,18 @@
 ## 范围变更（v2）
 
 以 `TASK-flip-mimic-v2.md` 为当前任务，起点 HEAD 已核实为 `1d69f58`。
-只保留无噪声 839 维 actor 和 `motion_joint_pos.weight=0.5`；其余配置与对应 g157 相同。
+最终范围以第8.4节更正为准：无噪声839维actor、`motion_joint_pos.weight=0.5`，
+以及仅mimic启用的初始关节角扰动和1–3秒线速度push。其他配置与对应g157相同。
 2.1 资产保留、未启用；2.3 已撤回（`d92ca71`）；2.4 已撤回（`49eaf1c`）；
-旧 2.5 已撤回（`53a1398`），将在新 owner 重加；2.6 按用户决定不做。
+旧2.5已撤回（`53a1398`），已在新owner重加；2.6参数DR按用户决定不做，
+第8节只通过已有字段加入关节角扰动和线速度push，不恢复旧2.3的混合采样或关节速度扰动。
+初始根位姿与速度范围保持g157的零范围，第8.1节最初提出的根状态扰动已按8.4删除。
 以下旧版章节保留为历史过程记录，不能视作 v2 的启用配置或最终验收。
+
+沿用现有架构契约：[owner配置](docs/sphinx/source/adr/ADR-0003-task-owner-and-config-compose-contract.md)、
+[actor/critic与IPC](docs/sphinx/source/adr/ADR-0005-unified-obs-critic-env-and-ipc-contract.md)、
+[manager与scene生命周期](docs/sphinx/source/adr/ADR-0006-community-manager-api-on-numpy-runtime.md)。
+本轮不扩展后端接口，不修改`vendor/unisim`。
 
 ### v2 第 1 节：清理
 
@@ -26,7 +34,8 @@
 
 建立 10 个对应 owner（共享 1、后端 4、四源 2、单源 3），仅 actor 和关节跟踪奖励改变。
 原参考为 225 帧 `flip_360_001__A304.npz`；8 项 noise 均为 null，actor corruption=false，
-无 gravity bias。critic、动作、采样、初始状态、事件、自碰撞与 g157 相同。
+无gravity bias。本阶段critic、动作、采样、初始状态、事件、自碰撞与g157相同；
+后续第8节只覆盖初始状态和push事件，最终diff见第8节证据。
 Genesis 单源保留 5000 轮，Motrix/Isaac Sim 单源及四源保留 10000 轮；save_interval=500。
 
 运行 `uv run --no-sync python logs/flip-mimic-20261102/v2/compare_owners.py`（退出码0）。
@@ -129,7 +138,64 @@ projected yaw计算使用float64，局部位置输出使step actor观测升为fl
 回归覆盖reset、step、partial reset和autoreset返回dtype。
 首轮失败日志保留为 `v2/four-source-smoke.log`、`v2/export-genesis-mimic.log`，后续使用新目录重跑。
 
-任务来源：仓库根目录 `TASK-flip-mimic.md`。工作分支：
+### v2 追加：第 8 节（以8.4为准）
+
+更正起点HEAD为`92b5264`。在保留未提交工作的基础上，删除8.1曾加入的
+`pose_range`和`velocity_range`覆盖。生产配置只修改`unidr_mimic.yaml`：
+`joint_position_range=[-0.1,0.1]`；每环境独立计时、reset重采的1–3秒线速度push，
+x/y为±0.2 m/s，z为±0.1 m/s，三个角速度分量均为0。
+沿用已有命令/事件实现与软限位裁剪，没有新增运行时代码。
+采样仍为start，参考仍为原225帧；根位姿、根速度和关节速度无新增扰动，
+没有摩擦、质量、COM、重力、kp/kd、armature或任何bias事件。
+
+运行`logs/flip-mimic-20261102/v2/run-readonly.sh uv run --no-sync python logs/flip-mimic-20261102/v2/dr8/compare_owners.py`。
+五对owner均为**0个非预期差异**；两四源各54个leaf差异（非actor17），三单源各50个（非actor13）。
+旧`unidr_single_gpu_g157`、`genesis_g157`仍与baseline逐字节一致。
+原允许范围之外，最终只增加`env.commands.motion.params.joint_position_range`和
+`env.events.push_robot`；根pose/velocity六轴零范围均与g157完全相同。
+完整diff、逐条key、解析命令、共享owner SHA256和events字典见
+`v2/dr8/owner-diff/{summary.json,commands.json,*.diff.json}`。
+g157的Hydra链没有声明events，运行时默认为`{}`；参考reset由MotionCommand执行，
+不是reset事件。全部mimic解析后的events只有push_robot，四个后端均未覆盖为null。
+来源链见`v2/dr8/owner-diff/events-provenance.md`，14份完整解析YAML也保存在同目录。
+
+8.4最终owner的观测/历史/导出/事件相关测试：
+`uv run --no-sync pytest -q tests/envs/test_flip_mimic.py tests/tasks/test_mimic_observations.py tests/tasks/test_mimic_projected_yaw.py tests/managers/test_observation_history_lags.py tests/training/test_motion_export.py tests/envs/mdp/test_events.py`，
+**131 passed**，日志`v2/dr8-related-tests-final.log`。
+
+四后端读回命令为`logs/flip-mimic-20261102/v2/run-readonly.sh uv run --no-sync python logs/flip-mimic-20261102/v2/dr8/probe_state_push.py <backend> <output.json>`，
+依次Genesis、Motrix、Isaac Sim IPC、Isaac Gym IPC，显式GPU0。
+每后端4环境×8次reset（928个关节角样本）及20次push，全部退出0。
+下面reset值是相对参考第0帧的最大绝对误差；根位置扣除env origin，姿态用相对四元数转Euler，
+速度使用世界坐标读回。微小非零值为浮点误差，未新增根状态扰动。
+
+| 项目 | Genesis | Motrix | Isaac Sim | Isaac Gym |
+| --- | ---: | ---: | ---: | ---: |
+| 关节初始角度扰动max，rad（生效） | 0.099802494 | 0.099802494 | 0.099802494 | 0.099802494 |
+| 根位置误差，m | 0 | 0 | 5.96e-8 | 0 |
+| 根姿态误差，rad | 9.31e-10 | 2.33e-10 | 5.96e-8 | 9.31e-10 |
+| 根线速度误差，m/s | 3.73e-9 | 1.86e-9 | 0 | 0 |
+| 根角速度误差，rad/s | 1.49e-8 | 1.49e-8 | 6.98e-10 | 6.98e-10 |
+| 关节速度误差，rad/s | 0 | 0 | 0 | 0 |
+| push x增量范围，m/s（生效） | [-0.198366,0.183731] | [-0.198366,0.183731] | [-0.198366,0.183731] | [-0.198366,0.183731] |
+| push y增量范围，m/s（生效） | [-0.192083,0.199420] | [-0.192083,0.199420] | [-0.192083,0.199420] | [-0.192083,0.199420] |
+| push z增量范围，m/s（生效） | [-0.099068,0.091486] | [-0.099068,0.091486] | [-0.099068,0.091486] | [-0.099068,0.091486] |
+| push角速度变化/未触发env线速度变化 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 抽样间隔范围，s | [1.045527,2.999818] | [1.045527,2.999818] | [1.045527,2.999818] | [1.045527,2.999818] |
+
+事件读回隔离了物理步：真实EventManager按0.02秒推进12秒，逐次调用前后读取公共robot.data，
+同时验证每env独立计时及partial reset只重采选中环境。这样push增量不混入重力/接触造成的变化。
+Isaac Gym的即时读回是IPC待提交状态，native setter在下一STEP提交；额外同初态对照
+实测基线重复误差**0.000290252 m/s**，push后真实STEP差异**0.209775180 m/s**，
+初态差为0、无autoreset覆盖，证明原生仿真受影响。该STEP差异含物理演化，不作为push采样范围。
+其余后端为即时写入，全部无unsupported或静默跳过。
+原始读回与完整分布见`v2/dr8/*-readback-8-4-full.json`，精简表见`v2/dr8/readback-summary.json`。
+
+## 第一轮历史记录（已由v2及第7/8节取代）
+
+以下命令和数字只描述第一轮。噪声/bias、混合采样、动作延迟/滤波均未在最终owner启用。
+
+历史任务来源：仓库根目录 `TASK-flip-mimic.md`。工作分支：
 `claude/g1-flip-mimic-20261102`，基线 `8763f24`。本任务只做 smoke，
 不推送、不启动正式训练，不修改其他工作树、只读参考仓库或共享缓存。
 
@@ -203,7 +269,7 @@ partial reset 只 backfill 指定行，不推进其他环境；重力 bias 每�
 覆盖未来窗口边界、pelvis/torso 区分、参考 yaw、历史噪声、bias、partial reset、raw action
 顺序与 Sim2sim 拒绝同维度不同 steps/lags。新增文件 ruff 通过。
 
-## 待监督确认
+## 第一轮待监督确认（历史，非当前启用项）
 
 1. MimicLite `tasks/observations/common.py` 中部分 `noise_std` 实为均匀半径或
    半区间，并非高斯标准差。本任务明确要求高斯，采用任务指定的高斯参数，

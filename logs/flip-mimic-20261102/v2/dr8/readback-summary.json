@@ -1,0 +1,391 @@
+{
+  "scope": "TASK v2 8.4",
+  "num_envs": 4,
+  "reset_rounds": 8,
+  "reset_samples_per_backend": 32,
+  "root_tolerance": 0.0001,
+  "method": "Public scene entity reads after real reset; EventManager interval apply at dt=.02 without physics. Timers inspected read-only.",
+  "backends": {
+    "genesis": {
+      "status": "passed",
+      "code_head": "92b526405a5d59c4941730ed648b5ab045914f82",
+      "shared_owner_sha256": "9445deee26534ceb3c60679117c83d1edde22a0da20b8f9799c8e36f6d304181",
+      "observation_dimensions": {
+        "actor": 839,
+        "critic": 286
+      },
+      "root_max_abs_error": {
+        "position": 0.0,
+        "orientation_euler_xyz": 9.313225746154785e-10,
+        "linear_velocity": 3.725290298461914e-09,
+        "angular_velocity": 1.4901161193847656e-08
+      },
+      "joint_position_actual_delta_range": [
+        -0.09980249404907227,
+        0.09967923164367676
+      ],
+      "joint_position_nonzero_count": 928,
+      "joint_velocity_max_abs_error": 0.0,
+      "reset_checks": {
+        "root_matches_reference": true,
+        "joint_nonzero": true,
+        "joint_velocity_matches_reference": true,
+        "joint_within_requested_range": true,
+        "joint_within_clipped_command_range": true
+      },
+      "push_count": 20,
+      "push_delta_min_xyz": [
+        -0.19836613535881042,
+        -0.1920834183692932,
+        -0.09906764328479767
+      ],
+      "push_delta_max_xyz": [
+        0.18373100459575653,
+        0.1994195282459259,
+        0.09148634970188141
+      ],
+      "push_angular_velocity_max_abs_change": 0.0,
+      "push_unselected_velocity_max_abs_change": 0.0,
+      "sampled_interval_range_s": [
+        1.0455271940933422,
+        2.9998178765628154
+      ],
+      "observed_trigger_interval_range_s": [
+        1.06,
+        3.0
+      ],
+      "push_checks": {
+        "linear_bounds": true,
+        "linear_nonzero": true,
+        "angular_unchanged": true,
+        "unselected_unchanged": true,
+        "sampled_intervals_in_range": true,
+        "independent_env_timers": true,
+        "each_env_triggered": true
+      },
+      "partial_reset_timer_checks": {
+        "before": [
+          1.6221865892708194,
+          2.9998178765628154,
+          1.2011150407514337,
+          1.0496380067030293
+        ],
+        "after": [
+          2.8707714092160694,
+          2.9998178765628154,
+          2.4210563135940317,
+          1.0496380067030293
+        ],
+        "selected_resampled": true,
+        "unselected_unchanged": true
+      },
+      "physics_steps_during_interval_probe": 0,
+      "full_evidence": "genesis-readback-8-4-full.json"
+    },
+    "motrix": {
+      "status": "passed",
+      "code_head": "92b526405a5d59c4941730ed648b5ab045914f82",
+      "shared_owner_sha256": "9445deee26534ceb3c60679117c83d1edde22a0da20b8f9799c8e36f6d304181",
+      "observation_dimensions": {
+        "actor": 839,
+        "critic": 286
+      },
+      "root_max_abs_error": {
+        "position": 0.0,
+        "orientation_euler_xyz": 2.3283064365386963e-10,
+        "linear_velocity": 1.862645149230957e-09,
+        "angular_velocity": 1.4901161193847656e-08
+      },
+      "joint_position_actual_delta_range": [
+        -0.09980249404907227,
+        0.09967923164367676
+      ],
+      "joint_position_nonzero_count": 928,
+      "joint_velocity_max_abs_error": 0.0,
+      "reset_checks": {
+        "root_matches_reference": true,
+        "joint_nonzero": true,
+        "joint_velocity_matches_reference": true,
+        "joint_within_requested_range": true,
+        "joint_within_clipped_command_range": true
+      },
+      "push_count": 20,
+      "push_delta_min_xyz": [
+        -0.19836615025997162,
+        -0.19208337366580963,
+        -0.09906765073537827
+      ],
+      "push_delta_max_xyz": [
+        0.18373101949691772,
+        0.1994195431470871,
+        0.09148634970188141
+      ],
+      "push_angular_velocity_max_abs_change": 0.0,
+      "push_unselected_velocity_max_abs_change": 0.0,
+      "sampled_interval_range_s": [
+        1.0455271940933422,
+        2.9998178765628154
+      ],
+      "observed_trigger_interval_range_s": [
+        1.06,
+        3.0
+      ],
+      "push_checks": {
+        "linear_bounds": true,
+        "linear_nonzero": true,
+        "angular_unchanged": true,
+        "unselected_unchanged": true,
+        "sampled_intervals_in_range": true,
+        "independent_env_timers": true,
+        "each_env_triggered": true
+      },
+      "partial_reset_timer_checks": {
+        "before": [
+          1.6221865892708194,
+          2.9998178765628154,
+          1.2011150407514337,
+          1.0496380067030293
+        ],
+        "after": [
+          2.8707714092160694,
+          2.9998178765628154,
+          2.4210563135940317,
+          1.0496380067030293
+        ],
+        "selected_resampled": true,
+        "unselected_unchanged": true
+      },
+      "physics_steps_during_interval_probe": 0,
+      "full_evidence": "motrix-readback-8-4-full.json"
+    },
+    "isaacsim": {
+      "status": "passed",
+      "code_head": "92b526405a5d59c4941730ed648b5ab045914f82",
+      "shared_owner_sha256": "9445deee26534ceb3c60679117c83d1edde22a0da20b8f9799c8e36f6d304181",
+      "observation_dimensions": {
+        "actor": 839,
+        "critic": 286
+      },
+      "root_max_abs_error": {
+        "position": 5.960464477539063e-08,
+        "orientation_euler_xyz": 5.960463056453591e-08,
+        "linear_velocity": 0.0,
+        "angular_velocity": 6.984919309616089e-10
+      },
+      "joint_position_actual_delta_range": [
+        -0.09980249404907227,
+        0.09967923164367676
+      ],
+      "joint_position_nonzero_count": 928,
+      "joint_velocity_max_abs_error": 0.0,
+      "reset_checks": {
+        "root_matches_reference": true,
+        "joint_nonzero": true,
+        "joint_velocity_matches_reference": true,
+        "joint_within_requested_range": true,
+        "joint_within_clipped_command_range": true
+      },
+      "push_count": 20,
+      "push_delta_min_xyz": [
+        -0.19836613535881042,
+        -0.1920834183692932,
+        -0.09906764328479767
+      ],
+      "push_delta_max_xyz": [
+        0.18373100459575653,
+        0.1994195282459259,
+        0.09148634970188141
+      ],
+      "push_angular_velocity_max_abs_change": 0.0,
+      "push_unselected_velocity_max_abs_change": 0.0,
+      "sampled_interval_range_s": [
+        1.0455271940933422,
+        2.9998178765628154
+      ],
+      "observed_trigger_interval_range_s": [
+        1.06,
+        3.0
+      ],
+      "push_checks": {
+        "linear_bounds": true,
+        "linear_nonzero": true,
+        "angular_unchanged": true,
+        "unselected_unchanged": true,
+        "sampled_intervals_in_range": true,
+        "independent_env_timers": true,
+        "each_env_triggered": true
+      },
+      "partial_reset_timer_checks": {
+        "before": [
+          1.6221865892708194,
+          2.9998178765628154,
+          1.2011150407514337,
+          1.0496380067030293
+        ],
+        "after": [
+          2.8707714092160694,
+          2.9998178765628154,
+          2.4210563135940317,
+          1.0496380067030293
+        ],
+        "selected_resampled": true,
+        "unselected_unchanged": true
+      },
+      "physics_steps_during_interval_probe": 0,
+      "full_evidence": "isaacsim-readback-8-4-full.json"
+    },
+    "isaacgym": {
+      "status": "passed",
+      "code_head": "92b526405a5d59c4941730ed648b5ab045914f82",
+      "shared_owner_sha256": "9445deee26534ceb3c60679117c83d1edde22a0da20b8f9799c8e36f6d304181",
+      "observation_dimensions": {
+        "actor": 839,
+        "critic": 286
+      },
+      "root_max_abs_error": {
+        "position": 0.0,
+        "orientation_euler_xyz": 9.313225746154785e-10,
+        "linear_velocity": 0.0,
+        "angular_velocity": 6.984919309616089e-10
+      },
+      "joint_position_actual_delta_range": [
+        -0.09980249404907227,
+        0.09967923164367676
+      ],
+      "joint_position_nonzero_count": 928,
+      "joint_velocity_max_abs_error": 0.0,
+      "reset_checks": {
+        "root_matches_reference": true,
+        "joint_nonzero": true,
+        "joint_velocity_matches_reference": true,
+        "joint_within_requested_range": true,
+        "joint_within_clipped_command_range": true
+      },
+      "push_count": 20,
+      "push_delta_min_xyz": [
+        -0.19836613535881042,
+        -0.1920834183692932,
+        -0.09906764328479767
+      ],
+      "push_delta_max_xyz": [
+        0.18373100459575653,
+        0.1994195282459259,
+        0.09148634970188141
+      ],
+      "push_angular_velocity_max_abs_change": 0.0,
+      "push_unselected_velocity_max_abs_change": 0.0,
+      "sampled_interval_range_s": [
+        1.0455271940933422,
+        2.9998178765628154
+      ],
+      "observed_trigger_interval_range_s": [
+        1.06,
+        3.0
+      ],
+      "push_checks": {
+        "linear_bounds": true,
+        "linear_nonzero": true,
+        "angular_unchanged": true,
+        "unselected_unchanged": true,
+        "sampled_intervals_in_range": true,
+        "independent_env_timers": true,
+        "each_env_triggered": true
+      },
+      "partial_reset_timer_checks": {
+        "before": [
+          1.6221865892708194,
+          2.9998178765628154,
+          1.2011150407514337,
+          1.0496380067030293
+        ],
+        "after": [
+          2.8707714092160694,
+          2.9998178765628154,
+          2.4210563135940317,
+          1.0496380067030293
+        ],
+        "selected_resampled": true,
+        "unselected_unchanged": true
+      },
+      "physics_steps_during_interval_probe": 0,
+      "full_evidence": "isaacgym-readback-8-4-full.json",
+      "native_step_evidence": {
+        "initial_state_max_abs_difference": 0.0,
+        "baseline_repeat_linear_velocity_max_abs_difference": 0.00029025226831436157,
+        "post_step_push_vs_baseline_linear_velocity_difference": [
+          [
+            -0.1795417070388794,
+            0.15989112854003906,
+            -0.024395465850830078
+          ],
+          [
+            -0.07593010365962982,
+            -0.10933622717857361,
+            0.043742142617702484
+          ],
+          [
+            0.13650064170360565,
+            -0.10729721188545227,
+            0.02415182627737522
+          ],
+          [
+            0.03762736916542053,
+            -0.2097751796245575,
+            0.03782844915986061
+          ]
+        ],
+        "post_step_difference_max_abs": 0.2097751796245575,
+        "immediate_push_delta": [
+          [
+            -0.1597135365009308,
+            0.13455986976623535,
+            -0.06537192314863205
+          ],
+          [
+            -0.06040044128894806,
+            -0.09953416138887405,
+            0.0883406400680542
+          ],
+          [
+            0.11309611797332764,
+            -0.09327280521392822,
+            0.05759204924106598
+          ],
+          [
+            0.03685873746871948,
+            -0.19655084609985352,
+            0.07062499225139618
+          ]
+        ],
+        "autoreset_disabled": true,
+        "termination_flags": {
+          "baseline_a": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "baseline_b": [
+            false,
+            false,
+            false,
+            false
+          ],
+          "with_push": [
+            false,
+            false,
+            false,
+            false
+          ]
+        },
+        "checks": {
+          "same_initial_state": true,
+          "finite": true,
+          "push_effect_exceeds_repeat_error": true
+        },
+        "limitation": "Post-STEP differences include native physics. They establish an effect beyond baseline repeat error, not equality with sampled velocity deltas."
+      },
+      "native_commit_semantics": "Immediate public readback is IPC-staged state; native setters commit on next STEP. Post-step delta includes physics and is not used as sampled-push range evidence."
+    }
+  }
+}
