@@ -83,6 +83,7 @@ class MotionCommandParamsCfg:
     pose_range: dict[str, tuple[float, float]] = field(default_factory=dict)
     velocity_range: dict[str, tuple[float, float]] = field(default_factory=dict)
     joint_position_range: tuple[float, float] = (-0.1, 0.1)
+    joint_velocity_range: tuple[float, float] = (0.0, 0.0)
     joint_default_position_range: tuple[float, float] = (0.0, 0.0)
     adaptive_lambda: float = 0.8
     adaptive_kernel_size: int = 1
@@ -166,6 +167,10 @@ class MotionCommand(CommandTerm):
         self._joint_position_range = _pair(
             cfg.params.joint_position_range,
             name="MotionCommand joint_position_range",
+        )
+        self._joint_velocity_range = _pair(
+            cfg.params.joint_velocity_range,
+            name="MotionCommand joint_velocity_range",
         )
         self._joint_default_position_range = _pair(
             cfg.params.joint_default_position_range,
@@ -551,7 +556,13 @@ class MotionCommand(CommandTerm):
         )
         limits = self.robot.data.soft_joint_pos_limits
         np.clip(joint_pos, limits[:, 0], limits[:, 1], out=joint_pos)
-        self.robot.write_joint_state_to_sim(joint_pos, motion.joint_vel, env_ids=env_ids)
+        joint_vel = motion.joint_vel
+        # Preserve the old RNG stream and velocity values when the feature is off.
+        if self._joint_velocity_range != (0.0, 0.0):
+            joint_vel = joint_vel + self._env.rng.uniform(
+                *self._joint_velocity_range, size=joint_vel.shape
+            )
+        self.robot.write_joint_state_to_sim(joint_pos, joint_vel, env_ids=env_ids)
         root_state = np.concatenate((root_pos, root_quat, root_lin_vel, root_ang_vel), axis=-1)
         self.robot.write_root_state_to_sim(root_state, env_ids=env_ids)
         # Keep the motion-reference buffers in sync with the resampled frames so
