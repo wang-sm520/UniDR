@@ -65,9 +65,13 @@ def _task_behavior(cfg: DictConfig) -> Any:
             env.pop(f"{backend}_{suffix}", None)
     env.pop("isaacgym_use_gpu_pipeline", None)
     env.pop("isaacgym_use_gpu_physx", None)
-    # Geometry selection affects DR. Historical owners without events may use
-    # backend-specific geometry metadata, but DR owners must agree exactly.
-    if not env.get("events"):
+    # Root velocity pushes do not bind geometry. Preserve strict geometry
+    # comparison for every other event, including unknown/custom terms.
+    events = env.get("events") or {}
+    if all(
+        isinstance(term, dict) and term.get("func") == "unilab.envs.mdp.push_by_setting_velocity"
+        for term in events.values()
+    ):
         env["scene"]["entities"]["robot"].pop("geom_names", None)
     return env, OmegaConf.to_container(cfg.reward, resolve=True)
 

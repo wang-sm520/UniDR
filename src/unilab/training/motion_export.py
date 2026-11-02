@@ -35,7 +35,12 @@ def _shared_env(value: dict) -> dict:
             value.pop(f"{backend}_{suffix}", None)
     value.pop("isaacgym_use_gpu_pipeline", None)
     value.pop("isaacgym_use_gpu_physx", None)
-    if not value.get("events"):
+    # Match source validation: only root velocity pushes are geometry-independent.
+    events = value.get("events") or {}
+    if all(
+        isinstance(term, dict) and term.get("func") == "unilab.envs.mdp.push_by_setting_velocity"
+        for term in events.values()
+    ):
         value["scene"]["entities"]["robot"].pop("geom_names", None)
     return value
 

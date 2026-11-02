@@ -6,6 +6,8 @@ import pytest
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
+from unilab.base.config_adapter import BackendAdapter
+from unilab.training.motion_export import _shared_env
 from unilab.training.source_probe import probe_env_factory
 from unilab.training.synchronous import SOURCE_ORDER, build_manifest, build_sources
 
@@ -23,6 +25,35 @@ def test_build_sources_preserves_mapping_and_capacity(owner, ids):
         assert source.env_cfg_override[f"{source.source_id}_device_id"] == device_id
     assert [s.env_cfg_override["seed"] for s in specs] == [2, 3, 4, 5]
     assert snapshots[-1]["device"] == "cpu"
+
+
+@pytest.mark.parametrize("owner", ["single", "four"])
+def test_mimic_push_sources_preserve_backend_geometry_metadata(owner):
+    with initialize_config_dir(config_dir=str(ROOT / "src/unilab/conf/ppo"), version_base="1.3"):
+        cfg = compose("config", [f"task=g1_flip_tracking/unidr_{owner}_gpu_mimic"])
+        specs, snapshots = build_sources(cfg, ROOT)
+        common = BackendAdapter(cfg, root_dir=ROOT, algo_name="ppo").build_task_env_cfg_override()
+    assert tuple(spec.source_id for spec in specs) == SOURCE_ORDER
+    for spec in specs:
+        source_env = spec.env_cfg_override
+        assert source_env["events"] == common["events"]
+        assert _shared_env(source_env) == _shared_env(common)
+    # Keep each backend's metadata intact in both factories and fingerprints.
+    assert all(s["env"]["scene"]["entities"]["robot"]["geom_names"] is None for s in snapshots[:3])
+    assert snapshots[3]["env"]["scene"]["entities"]["robot"]["geom_names"]
+
+
+def test_mimic_push_range_drift_is_still_rejected():
+    with initialize_config_dir(config_dir=str(ROOT / "src/unilab/conf/ppo"), version_base="1.3"):
+        cfg = compose(
+            "config",
+            [
+                "task=g1_flip_tracking/unidr_single_gpu_mimic",
+                "env.events.push_robot.params.velocity_range.x=[-0.3,0.3]",
+            ],
+        )
+        with pytest.raises(ValueError, match="source task behavior differs"):
+            build_sources(cfg, ROOT)
 
 
 @pytest.mark.parametrize(
