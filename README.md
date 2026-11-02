@@ -105,7 +105,9 @@ The fixed source order is Isaac Sim, Isaac Gym, Genesis, Motrix. At 1024
 environments per source and 24 control steps, each iteration contains **98,304
 transitions**. PPO performs **5 epochs × 4 minibatches = 20 optimizer steps**,
 using the full batch in every epoch. The G1 has 29 DoF, actor/critic inputs of
-160/286, 29 actions, and hidden layers of 512/256/128. Shared owners fix actions,
+160/286 (157/286 for the deployable `*_g157` profiles, see
+[below](#deployable-157-d-profile-and-g1-runtime)), 29 actions, and hidden layers
+of 512/256/128. Shared owners fix actions,
 rewards, reference motion, assets, joint order and terminations. Robot
 self-collision is disabled in all four sources; ground contacts remain enabled.
 The current flip comparison profiles add no parameter DR.
@@ -181,6 +183,69 @@ transitions and 120,000 optimizer steps. Historical native checkpoints contain
 no RNG or physics state; environments start new seeded episodes. The continuation
 audit supports one extension of a completed fresh run and requires its original
 checkpoint and run metadata. It does not measure task success.
+
+## Deployable 157-D profile and G1 runtime
+
+The 160-D flip actor reads the anchor position and base linear velocity, which the
+real G1 cannot measure without state estimation. The `*_g157` profiles remove both,
+read the angular velocity from the pelvis gyro like the hardware IMU, and append the
+pelvis projected gravity. The critic keeps its 286 privileged inputs; rewards,
+actions, references and terminations are unchanged.
+
+| Offset | Term | Size | Hardware source |
+| --- | --- | --- | --- |
+| 0 | `command` (reference joint pos/vel) | 58 | reference clip |
+| 58 | `motion_anchor_ori_b` (torso, rot6d) | 6 | pelvis IMU quaternion + waist FK |
+| 64 | `base_ang_vel` (`pelvis_gyro`) | 3 | pelvis IMU gyro |
+| 67 | `joint_pos` | 29 | motor encoders |
+| 96 | `joint_vel` | 29 | motor encoders |
+| 125 | `actions` | 29 | previous policy output |
+| 154 | `projected_gravity` | 3 | pelvis IMU quaternion |
+
+```bash
+# Four sources on one GPU, 157-D actor, 10000 updates (do not override save_interval).
+uv run --no-sync python scripts/train_unidr.py \
+  task=g1_flip_tracking/unidr_single_gpu_g157 \
+  algo.num_envs=1024 algo.max_iterations=10000 \
+  training.log_dir=/absolute/new/four-source-g157
+
+# Single source, 4096 environments; replace genesis with motrix or isaacsim.
+uv run --no-sync train --algo ppo --task g1_flip_tracking \
+  --sim genesis --profile g157 \
+  algo.num_envs=4096 algo.max_iterations=10000 \
+  training.device=cuda:0 training.log_dir=/absolute/new/genesis-g157
+
+# Export an ONNX bundle (manifest, policy.onnx, reference_motion.npz) with a
+# verified inference contract.
+uv run --no-sync python scripts/export_motion_policy.py \
+  /absolute/completed/run/model_9999.pt /absolute/new/bundle
+```
+
+`g1_motion_tracking_deploy/genesis_g157` is the matching 157-D dance owner, used
+only to validate the sim2real pipeline. The exported bundle runs on the robot with
+the standalone runtime in [deploy/](deploy/README.md) (unitree_sdk2py, no UniLab
+dependency): Passive → FixStand/Loco → Mimic state machine, remote-control keys,
+safety checks, logs, a DDS MuJoCo bridge and step-by-step parity tests against
+UniLab. Joint targets are sent unclipped, as in training: the flip commands
+targets beyond the joint limits to reach peak torque, and clipping them breaks it.
+
+MuJoCo sim2sim through the deploy runtime (157-D, 10000 updates, no target
+clipping, MuJoCo self-collision on/off, joint RMS within the clip in rad):
+
+| Policy | Result | RMS on / off |
+| --- | --- | --- |
+| Four sources | lands and stands in both | 0.118 / 0.109 |
+| Genesis | lands and stands in both | 0.184 / 0.151 |
+| Motrix | falls | 0.53 / 0.46 |
+| Isaac Sim | falls | 0.43 / 0.44 |
+
+Four sources and Genesis also complete the flip on Unitree's official G1 MuJoCo
+model with explicit motor PD. These are single deterministic runs, not randomized
+trials. The flip's first reference frame is not statically stable under PD:
+starting from the hanging FixStand pose or switching directly from unitree_rl_lab's
+walking stance fails in DDS sim2sim, so **no flip policy has run on hardware**. The
+next profile adds a stance-to-flip lead-in, start/initial-state randomization,
+action delay, observation history and noise.
 
 ## Adaptive source allocation
 
@@ -354,6 +419,11 @@ does not establish the no-fall-for-five-seconds holdout criterion.
   1024-env-per-source adaptive capacity remain unverified. Current deterministic
   MuJoCo trials did not meet the full-flip-plus-five-second-stability criterion;
   training completion is not transfer success or evidence of sim2real benefit.
+- **October 31 – November 2:** added the deployable 157-D flip/dance profiles,
+  the bundle exporter for `G1FlipTracking` and the standalone G1 runtime in
+  `deploy/`. Four-source and single-source 157-D flips were trained to 10000
+  updates; four sources and Genesis pass deploy-runtime MuJoCo sim2sim, Motrix
+  and Isaac Sim do not (see the table above). The hardware start is unresolved.
 
 Earlier joint runs used only 1024 Isaac Sim environments; their retained logs
 did not show the 4096-env capacity failure. The single-source defect does not

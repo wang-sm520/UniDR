@@ -97,7 +97,8 @@ sim2sim；`uni_rl` 负责中央推理、采集/IPC、storage/GAE、learner、pro
 来源顺序固定为 Sim、Gym、Genesis、Motrix。默认每源 1024 环境，每源每轮
 采集 24 步：**98,304 transitions / iteration**；5 epochs × 4 minibatches，
 **20 次优化**，每个 epoch 使用全部样本。四源同时驻留，不串行轮训四个模型。
-G1 为 29 DoF，actor/critic 输入 160/286，动作 29，网络 512/256/128。
+G1 为 29 DoF，actor/critic 输入 160/286（可部署的 `*_g157` 配置为 157/286，
+见[下文](#可部署-157-维配置与-g1-运行时)），动作 29，网络 512/256/128。
 动作缩放、奖励、参考动作、资产和关节顺序由共同 owner 固定；四源关闭自碰撞，
 保留机器人与地面的碰撞。当前 flip 配置未启用额外参数 DR。
 
@@ -140,6 +141,63 @@ uv run --no-sync python -m uni_rl.logging.single_run_audit \
 的每轮全局 batch 相同，各 5000 轮均为 **491,520,000 transitions / 100,000
 optimizer steps**；联合每源仅贡献总样本的 25%。不要和旧的单源 1024 环境实验
 仅按轮数混比。单源不会开启多源 probe 或自适应配比。
+
+## 可部署 157 维配置与 G1 运行时
+
+160 维空翻 actor 用到了锚点位置和基座线速度，真机没有状态估计时测不到。
+`*_g157` 配置去掉这两项，角速度改读骨盆陀螺仪（与真机 IMU 一致），末尾追加
+骨盆投影重力。critic 仍为 286 维特权观测；奖励、动作、参考动作和终止条件不变。
+
+| 偏移 | 项 | 维度 | 真机来源 |
+| --- | --- | --- | --- |
+| 0 | `command`（参考关节角/速度） | 58 | 参考片段 |
+| 58 | `motion_anchor_ori_b`（躯干，rot6d） | 6 | 骨盆 IMU 四元数 + 腰部正运动学 |
+| 64 | `base_ang_vel`（`pelvis_gyro`） | 3 | 骨盆 IMU 陀螺仪 |
+| 67 | `joint_pos` | 29 | 电机编码器 |
+| 96 | `joint_vel` | 29 | 电机编码器 |
+| 125 | `actions` | 29 | 上一步策略输出 |
+| 154 | `projected_gravity` | 3 | 骨盆 IMU 四元数 |
+
+```bash
+# 单卡四源，157 维 actor，10000 轮（不要覆盖 save_interval）。
+uv run --no-sync python scripts/train_unidr.py \
+  task=g1_flip_tracking/unidr_single_gpu_g157 \
+  algo.num_envs=1024 algo.max_iterations=10000 \
+  training.log_dir=/absolute/new/four-source-g157
+
+# 单源 4096 环境；genesis 可换成 motrix 或 isaacsim。
+uv run --no-sync train --algo ppo --task g1_flip_tracking \
+  --sim genesis --profile g157 \
+  algo.num_envs=4096 algo.max_iterations=10000 \
+  training.device=cuda:0 training.log_dir=/absolute/new/genesis-g157
+
+# 导出 ONNX 策略包（manifest、policy.onnx、reference_motion.npz），并校验推理契约。
+uv run --no-sync python scripts/export_motion_policy.py \
+  /absolute/completed/run/model_9999.pt /absolute/new/bundle
+```
+
+`g1_motion_tracking_deploy/genesis_g157` 是对应的 157 维舞蹈配置，只用来验证
+sim2real 流程是否打通。导出的策略包由 [deploy/](deploy/README.md) 中的独立运行时
+（unitree_sdk2py，不依赖 UniLab）在真机上运行：Passive → FixStand/Loco → Mimic
+状态机、遥控器按键、安全检查、日志、DDS MuJoCo 仿真桥，以及与 UniLab 的逐步对拍
+测试。目标关节角与训练一致，不做裁剪：后空翻依赖超出关节限位的目标角获得峰值
+力矩，裁剪会让空翻失败。
+
+部署运行时下的 MuJoCo sim2sim（157 维、10000 轮、不裁剪目标角，MuJoCo 自碰撞
+开/关，片段内关节 RMS，单位 rad）：
+
+| 策略 | 结果 | RMS 开 / 关 |
+| --- | --- | --- |
+| 四源 | 两种设置都落地站稳 | 0.118 / 0.109 |
+| Genesis | 两种设置都落地站稳 | 0.184 / 0.151 |
+| Motrix | 摔倒 | 0.53 / 0.46 |
+| Isaac Sim | 摔倒 | 0.43 / 0.44 |
+
+四源和 Genesis 在 Unitree 官方 G1 MuJoCo 模型（显式电机 PD）上也能完成空翻。
+以上都是单次确定性运行，不是随机化试验。参考动作第 0 帧在 PD 下不能静态站稳：
+从吊架 FixStand 姿态起跳、或从 unitree_rl_lab 行走站姿直接切换，在 DDS sim2sim
+中都会失败，因此**还没有任何空翻策略上过真机**。下一版配置将加入站姿到空翻的
+过渡段、起始/初始状态随机化、动作延迟、观测历史和噪声。
 
 ## 开启自适应来源比例
 
@@ -276,6 +334,10 @@ uv run --no-sync eval --algo ppo --task g1_flip_tracking \
 - 四卡仅完成映射测试。本轮 MuJoCo 固定场景各十次测试按“完整空翻且动作后
   5 秒不摔倒”均为 0/10；修复 Isaac Sim 能翻转落地，但后续失稳。确定性重复
   不是十种随机条件，不据此声称 sim2real 或随机鲁棒性结论。
+- **10 月 31 日 – 11 月 2 日**：新增可部署的 157 维空翻/舞蹈配置、
+  `G1FlipTracking` 策略包导出和 `deploy/` 下的独立 G1 运行时。四源和单源
+  157 维空翻训练到 10000 轮；四源和 Genesis 通过部署运行时 MuJoCo sim2sim，
+  Motrix 和 Isaac Sim 未通过（见上表）。真机起跳方式尚未解决。
 
 历史联合中 Isaac Sim 每源只有 1024；保存日志未出现单源4096的容量故障，
 不能据单源错误否定全部历史联合实验。训练预算正确、原生动作成功、sim2sim
