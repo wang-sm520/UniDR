@@ -200,3 +200,22 @@ DDS 从行走静止切换后空翻（单次）：mimic isaacsim、motrix 成功�
   不期望接触列表不含小腿/脚。劈叉落地时躯干 z 误差约 0.39 m，不触发终止。
 - 结论：失败来自训练收敛到劈叉落地的局部最优，不是配置或部署问题；单次训练无法区分是 839 维观测导致还是随机种子。
   可选修正：收紧 anchor z 终止阈值（如 0.25 m）或打开朝向终止、换种子重训。
+
+## 四源 mimic 与单源 mimic 的逐项对比（2026-11-04 晚）
+
+用户要求：四源应与单源 mimic 完全同配置，不单独收紧终止阈值。
+
+- 配置：`sources_manifest.json` 中四个 source 的 env（场景、观测、命令、事件、终止）和 reward，与 5090 上
+  genesis/motrix/isaacsim 单源 `run_config.json` 逐键相同；isaacgym 与 genesis 只差 device 键和 per-source seed（2–5）。
+  PPO 参数逐键相同，只差 `num_envs` 1024×4 vs 4096（每轮总样本同为 98304）。终止阈值单源同为 0.5 m / 朝向 1e9。
+- 训练器：`vendor/unilab_rl/.../synchronous_ppo.py` + `multi_source_ppo._prepare_ppo_window`：按 source 分别 GAE、
+  超时用 final observation 自举、全局优势归一化、5×4 minibatch、同一 KL 自适应学习率规则；与单源 FinalObservationAwarePPO 等价，未发现 bug。
+- 训练动态（tensorboard / synchronous_metrics）：
+  - 所有 flip 训练都先停在 episode 长度 120–150 的平台（起跳/空翻段失败），再“突破”到 ~500。
+    单源 mimic genesis/motrix/isaacsim 在 600–900 轮突破（突破时 std ≈0.58–0.73），最终 std 0.17/0.23/0.30，reward 83.9/83.3/82.4。
+    g157 单源 300 轮 std 已 0.33，仍在 400–700 轮突破；g157 四源 600–900 轮突破。
+  - 四源 mimic：四个 source 一起卡在平台到 ~1300 轮（不是单个 source 拖累），之后 value loss 升到 0.6、std 从 0.38 升到 1.19（2700 轮），
+    在高噪声下突破，收敛到劈叉落地；std 停在 0.42 不再下降，最终 reward 75.7（低于单源）。
+- 结论：配置与训练器均与单源一致，四源 mimic 的失败是这次训练的突破过程走进了劈叉落地局部最优（突破晚、靠 std 爆升），
+  单次训练不能区分四源特性还是随机种子。与单源同配置的做法是换种子重训；
+  可在 ~2000 轮用 genesis 回放（峰值骨盆高度、第 144 帧骨盆高度）提前判断是否又走进劈叉落地。
