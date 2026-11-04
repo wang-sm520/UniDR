@@ -107,6 +107,7 @@ def build_sources(cfg: DictConfig, root: Path) -> tuple[list[SourceSpec], list[d
             raise ValueError("source task behavior differs from the common owner")
         expected_learner = _learner_config(owner)
         expected_learner["num_envs"] = int(cfg.algo.num_envs)
+        expected_learner["seed"] = int(cfg.algo.seed)  # replicate runs vary only the seed
         if expected_learner != _learner_config(cfg):
             raise ValueError("PPO parameters must preserve the successful native owner")
         allowed = {f"{source.name}_device_id"} if source.name != "motrix" else set()
