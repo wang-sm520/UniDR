@@ -219,3 +219,13 @@ DDS 从行走静止切换后空翻（单次）：mimic isaacsim、motrix 成功�
 - 结论：配置与训练器均与单源一致，四源 mimic 的失败是这次训练的突破过程走进了劈叉落地局部最优（突破晚、靠 std 爆升），
   单次训练不能区分四源特性还是随机种子。与单源同配置的做法是换种子重训；
   可在 ~2000 轮用 genesis 回放（峰值骨盆高度、第 144 帧骨盆高度）提前判断是否又走进劈叉落地。
+
+## 四源 mimic 换种子重训（2026-11-04 20:2x CST 启动，用户批准）
+
+- 代码 `5597ee5`：`synchronous.py` 的 PPO 契约检查让单源 owner 的期望 seed 跟随 `algo.seed`（与 `num_envs` 同样处理），其余参数仍逐键比对。
+- 命令与第一次完全相同，只加 `algo.seed=2`（learner 2，source isaacsim/isaacgym/genesis/motrix = 3/4/5/6）；
+  已核对 manifest 除 seed 外 env/reward/PPO/资产与 `four-mimic-10000` 相同。
+- systemd：`unidr-mimic-flip-four-seed2-20261104`，目录 `logs/flip-mimic-train-20261103/four-mimic-seed2-10000/`，约 6.5 s/轮，约 18.7 h。
+- 提前检查：`unidr-mimic-four-seed2-earlycheck-20261104` 运行 `early_check_seed2.sh`，对 model_1000/1500/2000/2500/3000 做
+  Genesis 标称回放（CPU，约 30 s），结果写 `four-mimic-seed2-10000/early-check.jsonl`（peak_z、z144）。
+  判据参考：seed 1 劈叉落地 ≈1.0 m / 0.19–0.23 m；g157 四源正常 ≈1.15 m / 0.60 m。脚本只记录，不自动停训练。
