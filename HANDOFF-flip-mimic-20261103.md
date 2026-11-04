@@ -220,7 +220,7 @@ DDS 从行走静止切换后空翻（单次）：mimic isaacsim、motrix 成功�
   单次训练不能区分四源特性还是随机种子。与单源同配置的做法是换种子重训；
   可在 ~2000 轮用 genesis 回放（峰值骨盆高度、第 144 帧骨盆高度）提前判断是否又走进劈叉落地。
 
-## 四源 mimic 换种子重训（2026-11-04 20:2x CST 启动，用户批准）
+## 四源 mimic 换种子重训（2026-11-04 23:3x CST 启动，用户批准）
 
 - 代码 `5597ee5`：`synchronous.py` 的 PPO 契约检查让单源 owner 的期望 seed 跟随 `algo.seed`（与 `num_envs` 同样处理），其余参数仍逐键比对。
 - 命令与第一次完全相同，只加 `algo.seed=2`（learner 2，source isaacsim/isaacgym/genesis/motrix = 3/4/5/6）；
