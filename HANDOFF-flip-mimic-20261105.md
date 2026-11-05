@@ -1,4 +1,4 @@
-# 交接：G1 后空翻 mimic 四源 seed 2 重训与单源/四源对比（2026-11-05 19:40 CST）
+# 交接：G1 后空翻 mimic 四源 seed 2 重训与单源/四源对比（2026-11-05 19:40 CST；22:30 补 seed 2 最终验收）
 
 上一份：`HANDOFF-flip-mimic-20261103.md`（mimic 方案定义、839 维观测表、各后端验收细节、seed 1 失败定位，全部保留）。
 本文件只写现状、结论和下一步。
@@ -7,17 +7,17 @@
 
 | 机器 | 状态 |
 |---|---|
-| 3090 | 四源 mimic seed 2 在跑：`unidr-mimic-flip-four-seed2-20261104`，19:35 时第 9542 轮，约 7.5 s/轮，**预计 20:35 结束** |
+| 3090 | 四源 mimic seed 2 训练已结束：`unidr-mimic-flip-four-seed2-20261104`，20:33 退出码 0，最终 `model_9999.pt` |
+| 3090 | 最终验收已完成：`unidr-mimic-four-seed2-accept-20261105`，22:26 启动、22:28 结束，结果见 3.4 |
 | 3090 | 提前检查单元 `unidr-mimic-four-seed2-earlycheck-20261104` 已完成（exited） |
 | air-5090 | 空闲（GPU 144 MiB），worktree `~/wang-sm/UniDR-flip-mimic` 停在 `b89f604`，落后 3090 的提交都是文档 + 一行 seed 修复 |
 
 - 分支 `claude/g1-flip-mimic-20261102`，3090 HEAD 见本文件所在提交，**未推送 GitHub**。
 - 目录：`/home/wsm/wang-sm/UniDR-flip-mimic/logs/flip-mimic-train-20261103/four-mimic-seed2-10000/`
   （`command.sh`、`commit.txt`、`train/`、`early-check.jsonl`、`interim-7000/`）。
-- **训练结束后的验收还没有挂**：脚本已备好 `logs/flip-mimic-train-20261103/chain_four_seed2.sh`（未启动，需要用户同意）。
+- 最终验收脚本 `logs/flip-mimic-train-20261103/chain_four_seed2.sh` 已跑完（用户同意后启动）。
   步骤同 seed 1：导出 → golden → `accept_mimic_3090.sh`（对拍、视频、start-noise、Unitree 力矩）→ `landing_diag.py` 10 次 ×2 档
   → `dds_walk_flip.sh mimic-four-seed2`。输出全在 `four-mimic-seed2-10000/accept/` 和 `dds-walk-to-flip/mimic-four-seed2/`，不覆盖 seed 1。
-  启动方式：`systemd-run --user --unit=unidr-mimic-four-seed2-accept-20261105 -p RemainAfterExit=yes /bin/bash <脚本>`，
   输出看 `journalctl --user -u unidr-mimic-four-seed2-accept-20261105`。
 
 ## 2. 本轮做了什么
@@ -60,20 +60,38 @@
 | isaacsim 单源 | 10/10、10/10 | 0/10、0/10 |
 | motrix 单源 | 10/10、9/10 | 0/10、0/10 |
 | genesis 单源 | 4/10、3/10 | 10/10、7/10 |
-| 四源 | seed 1：0/10、0/10；seed 2（model_7000）：10/10、10/10 | 9/10、5/10 |
+| 四源 | seed 1：0/10、0/10；seed 2（model_9999，model_7000 相同）：10/10、10/10 | 9/10、5/10 |
 
-DDS 从行走切换（单次）：mimic isaacsim、motrix 成功；mimic genesis、mimic 四源 seed 1、g157 四源失败；seed 2 未测。
+DDS 从行走切换（单次）：mimic isaacsim、motrix、四源 seed 2 成功；mimic genesis、mimic 四源 seed 1、g157 四源失败。
+
+### 3.4 seed 2 最终验收（model_9999）
+
+输出：`four-mimic-seed2-10000/accept/`、`dds-walk-to-flip/mimic-four-seed2/`。所有阶段退出码 0；部署测试 79 通过、2 跳过（`test_parity.py`：pelvis mimic actor 不观测躯干朝向）。视频尚未人工查看。
+
+| 项目 | 四源 seed 2 | 四源 seed 1 | isaacsim 单源 |
+|---|---|---|---|
+| 落地交给行走策略，±0.05 / ±0.1 | 10/10、10/10 | 0/10、0/10 | 10/10、10/10 |
+| 末帧保持 3 s，±0.05 / ±0.1 | 0/10、0/10（片段结束后 1.57–1.96 s 倒） | – | 0/10、0/10（2.4–2.9 s 倒） |
+| `start_noise` 保持 2 s，0/0.02/0.05/0.1 | 全部 0/10 | 全部 0/10 | 全部 10/10 |
+| Unitree 官方模型，力矩 PD 2 ms | 站住，0.788 m | – | 站住，0.786 m |
+| DDS 从行走切换（单次） | 成功，峰值 1.174 m | 失败，峰值 1.073 m | 成功，峰值 1.192 m |
+| DDS 全程关节 RMS（rad） | 0.276 | 0.509 | 0.106 |
+| DDS 手臂 / 腿部 RMS（rad） | 0.379 / 0.122 | 0.593 / 0.431 | 0.107 / 0.115 |
+
+- DDS 的 `metrics.json` 中 `fell_after: true` 不能直接作为失败判据：脚本 30 s 切 passive 后机器人必然倒下，该指标把这段也算入。应看交回行走后到 passive 前（11.5–29.9 s）：seed 2 骨盆最低 0.767 m、最大倾角 0.355 rad；isaacsim 0.766 m / 0.325 rad；motrix 0.781 m / 0.389 rad；genesis 和四源 seed 1 骨盆降到 0.064 / 0.073 m，是真摔。
+- seed 2 腿部跟踪与单源接近，手臂 RMS 是 isaacsim / motrix 单源的 3–4 倍；未影响本次落地，上真机前需关注。
+- seed 2 落地后不能单独站稳，且比 isaacsim 单源倒得更早，目前必须交给行走策略。
 
 ## 4. 目前的结论（待多种子确认）
 
 1. 单个仿真器的迁移效果随观测设置大幅对调（isaacsim 0→10/10，genesis 10→4/10），每个单源至少在一种设置下明显失败，
    事先无法挑出“最好的仿真器”。
-2. 四源在训练没陷入局部最优时，两种设置下都接近最好（g157 9/5，mimic seed 2 10/10）。
-3. 每个条件只有 1–2 个种子，四源本身有一次 0/10；目前是假设，不是结论。
+2. 四源在训练没陷入局部最优时，落地交给行走策略的成功率在两种设置下都接近最好（g157 9/5，mimic seed 2 10/10）；但 mimic seed 2 的手臂跟踪和落地后保持都差于 isaacsim 单源。
+3. 每个条件只有 1–2 个种子，四源 mimic 一个种子 0/10、一个种子 10/10，DDS 每个条件也只测一次；目前是假设，不是结论。
 
 ## 5. 下一步（按优先级，需用户确认）
 
-1. **启动 seed 2 最终验收**（`chain_four_seed2.sh`）。
+1. ~~启动 seed 2 最终验收~~：已完成，见 3.4；还需人工查看视频，尤其是手臂动作。
 2. **多种子**：mimic 设置每条件 ≥3 种子，补 isaacgym 单源 mimic（只能 3090）。单源放 5090 并行；四源只能 3090，约 20 h/次。
    seed 2 约 3000 轮已基本收敛，是否缩到 6000 轮待定。
 3. **留一法**：三源训练，测留出的第四个后端 + MuJoCo，区分“多样性”与“恰好包含对的仿真器”。
@@ -97,5 +115,5 @@ DDS 从行走切换（单次）：mimic isaacsim、motrix 成功；mimic genesis
 | `four-mimic-seed2-10000/` | seed 2 训练、`early-check.jsonl`、`interim-7000/`（导出 bundle + landing） |
 | `early_check_seed2.sh` | 1000–3000 轮 Genesis 回放检查 |
 | `interim7000_seed2.sh` | 中期 checkpoint 导出 + MuJoCo landing |
-| `chain_four_seed2.sh` | 最终验收（未启动） |
+| `chain_four_seed2.sh` | 最终验收（已完成） |
 | `seed-compare/` | 两颗种子 500/1000/1500 轮回放 `.npy` + 分析脚本 |
