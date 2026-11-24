@@ -1,0 +1,18 @@
+# @package _global_
+# Experiment overlay: double mimic initial-joint and velocity-push amplitudes.
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic
+  - _self_
+
+env:
+  commands:
+    motion:
+      params:
+        joint_position_range: [-0.2, 0.2]
+  events:
+    push_robot:
+      params:
+        velocity_range:
+          x: [-0.4, 0.4]
+          y: [-0.4, 0.4]
+          z: [-0.2, 0.2]

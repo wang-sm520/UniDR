@@ -67,6 +67,11 @@ class _WorkerContext:
         self._pending_root_rows: Any = None
         self._body_com: Any = None
         self._dr: Any = None
+        self._pd_stiffness: Any = None
+        self._pd_damping: Any = None
+        self._pd_effort: Any = None
+        self._coulomb_slope: Any = None
+        self._coulomb_limit: Any = None
         # Native rendering state (viewer and/or camera sensor).  Both live in
         # this process because the sim handle does.
         self.graphics_device_id = -1
@@ -120,6 +125,8 @@ class _WorkerContext:
         sim_params.physx.num_position_iterations = 4
         sim_params.physx.num_velocity_iterations = 1
         sim_params.physx.num_threads = 0
+        sim_params.physx.contact_offset = 0.002
+        sim_params.physx.rest_offset = 0.0
         # CPU tensors alone do not make runtime COM updates safe: Preview 4's
         # GPU PhysX retains stale articulation frames. CPU physics is opt-in.
         sim_params.physx.use_gpu = self.use_gpu_physx
@@ -141,6 +148,9 @@ class _WorkerContext:
 
         plane_params = gymapi.PlaneParams()
         plane_params.normal = gymapi.Vec3(0.0, 0.0, 1.0)
+        plane_params.static_friction = 0.6
+        plane_params.dynamic_friction = 0.6
+        plane_params.restitution = 0.0
         self.gym.add_ground(self.sim, plane_params)
 
         model_file = os.fspath(payload["model_file"])
@@ -197,6 +207,14 @@ class _WorkerContext:
             # ecosystem-standard approximation (legged_gym, MetaSim) and a
             # superset of the MJCF exclusions.
             actor_handle = self.gym.create_actor(env_handle, asset, pose, "robot", env_index, 1)
+            shapes = self.gym.get_actor_rigid_shape_properties(env_handle, actor_handle)
+            for shape in shapes:
+                shape.friction = 0.6
+                shape.restitution = 0.0
+                shape.contact_offset = 0.002
+                shape.rest_offset = 0.0
+            if self.gym.set_actor_rigid_shape_properties(env_handle, actor_handle, shapes) is False:
+                raise RuntimeError("isaacgym rejected actor rigid shape contact alignment")
             self.gym.set_actor_dof_properties(env_handle, actor_handle, dof_props)
             self.env_handles.append(env_handle)
             self.actor_handles.append(actor_handle)
@@ -257,13 +275,11 @@ class _WorkerContext:
         index_by_name = {}
         for index, name in enumerate(joint_names):
             index_by_name[name] = index
-        fields = (
-            ("stiffness", payload["dof_stiffness"]),
-            ("damping", payload["dof_damping"]),
-            ("effort", payload["dof_effort"]),
-            ("armature", payload["dof_armature"]),
-            ("friction", payload["dof_friction"]),
-        )
+        stiffness_arr = np.zeros(self.num_dof, dtype=np.float32)
+        damping_arr = np.zeros(self.num_dof, dtype=np.float32)
+        effort_arr = np.zeros(self.num_dof, dtype=np.float32)
+        armature_arr = np.zeros(self.num_dof, dtype=np.float32)
+        friction_arr = np.zeros(self.num_dof, dtype=np.float32)
         for dof_index, dof_name in enumerate(self.dof_names):
             if dof_name not in index_by_name:
                 raise RuntimeError(
@@ -271,9 +287,25 @@ class _WorkerContext:
                     "importer may have dropped or renamed the joint" % dof_name
                 )
             source = index_by_name[dof_name]
-            dof_props["driveMode"][dof_index] = int(gymapi.DOF_MODE_POS)
-            for field, values in fields:
-                dof_props[field][dof_index] = float(values[source])
+            stiffness_arr[dof_index] = float(payload["dof_stiffness"][source])
+            damping_arr[dof_index] = float(payload["dof_damping"][source])
+            effort_arr[dof_index] = float(payload["dof_effort"][source])
+            armature_arr[dof_index] = float(payload["dof_armature"][source])
+            friction_arr[dof_index] = float(payload["dof_friction"][source])
+            # PhysX 4 multiplies native dof friction by the spatial joint reaction force norm,
+            # causing severe load-coupled locking relative to MuJoCo constant frictionloss.
+            # Run explicit substep PD + bounded Coulomb dry friction in DOF_MODE_EFFORT instead.
+            dof_props["driveMode"][dof_index] = int(gymapi.DOF_MODE_EFFORT)
+            dof_props["stiffness"][dof_index] = 0.0
+            dof_props["damping"][dof_index] = 0.0
+            dof_props["friction"][dof_index] = 0.0
+            dof_props["effort"][dof_index] = float(effort_arr[dof_index])
+            dof_props["armature"][dof_index] = float(armature_arr[dof_index])
+        self._pd_stiffness = self.torch.from_numpy(stiffness_arr).to(self.device).unsqueeze(0)
+        self._pd_damping = self.torch.from_numpy(damping_arr).to(self.device).unsqueeze(0)
+        self._pd_effort = self.torch.from_numpy(effort_arr).to(self.device).unsqueeze(0)
+        self._coulomb_slope = self.torch.from_numpy(armature_arr / float(self.sim_dt)).to(self.device).unsqueeze(0)
+        self._coulomb_limit = self.torch.from_numpy(friction_arr).to(self.device).unsqueeze(0)
 
     def _apply_initial_keyframe(self, qpos_values: Any, joint_names: Any) -> None:
         """Write the scene keyframe pose into every env via the tensor API.
@@ -425,18 +457,41 @@ class _WorkerContext:
         t0 = time.perf_counter()
         self._flush_reset_writes()
         torch_ctrl = self.torch.from_numpy(np.ascontiguousarray(self.slots["ctrl"])).to(self.device)
-        # ctrl carries per-dof position targets (MuJoCo <position> actuator
-        # semantics); PhysX runs the PD loop with the INIT-time kp/kv/effort.
-        self.gym.set_dof_position_target_tensor(
-            self.sim, self.gymtorch.unwrap_tensor(torch_ctrl.reshape(-1).contiguous())
-        )
         timings["control_upload_ms"] = (time.perf_counter() - t0) * 1000.0
 
-        t0 = time.perf_counter()
-        for _ in range(nsteps):
-            self.gym.simulate(self.sim)
-            self.gym.fetch_results(self.sim, True)
-        timings["physics_ms"] = (time.perf_counter() - t0) * 1000.0
+        if self._pd_stiffness is None:
+            self.gym.set_dof_position_target_tensor(
+                self.sim, self.gymtorch.unwrap_tensor(torch_ctrl.reshape(-1).contiguous())
+            )
+            t0 = time.perf_counter()
+            for _ in range(nsteps):
+                self.gym.simulate(self.sim)
+                self.gym.fetch_results(self.sim, True)
+            timings["physics_ms"] = (time.perf_counter() - t0) * 1000.0
+        else:
+            t0 = time.perf_counter()
+            state = self._dof_state.view(self.num_envs, self.num_dof, 2)
+            for substep in range(nsteps):
+                q, qd = state.unbind(dim=-1)
+                torque = self._pd_stiffness * (torch_ctrl - q) - self._pd_damping * qd
+                torque = self.torch.maximum(
+                    self.torch.minimum(torque, self._pd_effort), -self._pd_effort
+                )
+                coulomb = self.torch.maximum(
+                    self.torch.minimum(-self._coulomb_slope * qd, self._coulomb_limit),
+                    -self._coulomb_limit,
+                )
+                torque = torque + coulomb
+                ok = self.gym.set_dof_actuation_force_tensor(
+                    self.sim, self.gymtorch.unwrap_tensor(torque.reshape(-1).contiguous())
+                )
+                if ok is False:
+                    raise RuntimeError("isaacgym rejected dof actuation force tensor")
+                self.gym.simulate(self.sim)
+                self.gym.fetch_results(self.sim, True)
+                if substep + 1 < nsteps:
+                    self.gym.refresh_dof_state_tensor(self.sim)
+            timings["physics_ms"] = (time.perf_counter() - t0) * 1000.0
 
         t0 = time.perf_counter()
         self.refresh_state_slots()

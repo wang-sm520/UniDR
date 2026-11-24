@@ -492,6 +492,12 @@ class _WorkerContext:
         self.dr_body_indices = np.array(
             [native_body_index[path] for path in body_paths], dtype=np.int64
         ).reshape(self.num_envs, self.num_bodies)
+        # Align PhysX articulation collision material friction from USD default 0.5 to 0.6
+        # (matching MJCF g1.xml foot friction=0.6 across MuJoCo/Motrix/Genesis/C5-IsaacGym).
+        _mat = self.robot.root_physx_view.get_material_properties().clone()
+        _mat[..., :2] = 0.6
+        _all_ids = self.torch.arange(self.num_envs, dtype=self.torch.int32, device="cpu")
+        self.robot.root_physx_view.set_material_properties(_mat, _all_ids)
         self.dr = dr_module.NativeDR(self, payload.get("dr_geoms", []), shape_counts)
 
         keyframe_qpos = payload.get("keyframe_qpos")

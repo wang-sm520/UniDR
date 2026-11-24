@@ -1,0 +1,10 @@
+# @package _global_
+# Single-source Genesis baseline with doubled mimic perturbation.
+defaults:
+  - /task/g1_flip_tracking/unidr_genesis_mimic_x2
+  - _self_
+
+algo:
+  num_envs: 4096
+  max_iterations: 10000
+  save_interval: 500
