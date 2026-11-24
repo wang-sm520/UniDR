@@ -163,7 +163,7 @@ def build_manifest(cfg: DictConfig, root: Path, snapshots: list[dict]) -> dict[s
         raise ValueError("the task's pinned reference motion is required")
     if (
         hashes.get("src/unilab/assets/robots/g1/g1.xml")
-        != "bb6089243f8fe1c97a6410ccde8754eaa58e5d8e476aca69d790ce501cb4a48e"
+        != "61bfcdd543ed8d7eac27e341e52811df8059c6dd04ac9d8043e28fd4d4b7621b"
     ):
         raise ValueError("the successful run's pinned G1 asset is required")
     algorithm = _learner_config(cfg)
