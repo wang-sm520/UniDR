@@ -101,6 +101,11 @@ def _make_env(cfg: DictConfig, root: Path) -> Any:
     # Nominal parameters are required for hardware gains and limits. These
     # cold-path inspection overrides do not change the saved training owner.
     OmegaConf.update(nominal, "env.events", {}, force_add=True, merge=False)
+    group = str(cfg.env.policy_observation_group)
+    if OmegaConf.select(nominal, f"env.observations.{group}.enable_corruption") is not None:
+        OmegaConf.update(
+            nominal, f"env.observations.{group}.enable_corruption", False, force_add=True
+        )
     override = BackendAdapter(nominal, root_dir=root, algo_name="ppo").build_task_env_cfg_override()
     override["scene"]["model_file"] = str(root / str(cfg.env.scene.model_file))
     override["commands"]["motion"]["params"]["motion_file"] = str(
@@ -169,8 +174,17 @@ def _resolved_contract(env: Any, cfg: DictConfig) -> dict[str, Any]:
     def vector(value: Any) -> list:
         return cast(list, np.broadcast_to(value, (1, action.action_dim))[0].tolist())
 
+    imu_frame = "pelvis"
+    for entry in layout:
+        if entry["name"] in ("root_ang_vel_history", "base_ang_vel"):
+            sensor_name = (entry["owner"].get("params") or {}).get("sensor_name")
+            if sensor_name == "torso_gyro":
+                imu_frame = "torso"
+            break
+
     return dict(
         task_name=str(cfg.training.task_name),
+        imu_frame=imu_frame,
         input=dict(name="obs", dtype="float32", shape=[1, offset], layout=layout),
         output=dict(name="actions", dtype="float32", shape=[1, action.action_dim]),
         observation_joint_names=list(robot.joint_names),

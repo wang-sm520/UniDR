@@ -13,7 +13,11 @@ import numpy as np
 
 from unilab.managers.manager_base import ManagerTermBase, ManagerTermBaseCfg
 from unilab.managers.scene_entity_config import SceneEntityCfg
-from unilab.utils.rotation import np_quat_apply_batched, np_quat_from_angle_axis
+from unilab.utils.rotation import (
+    np_quat_apply_batched,
+    np_quat_apply_inverse,
+    np_quat_from_angle_axis,
+)
 
 if TYPE_CHECKING:
     from unilab.base.entity import Entity
@@ -114,6 +118,13 @@ def projected_gravity(
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> np.ndarray:
     asset = cast("Entity", env.scene[asset_cfg.name])
+    if asset_cfg.body_names is not None:
+        body_quat_w = asset.data.body_link_quat_w[:, asset_cfg.body_ids, :]
+        if body_quat_w.shape != (env.num_envs, 1, 4):
+            raise ValueError(
+                f"projected_gravity requires exactly one body; received state shape {body_quat_w.shape}"
+            )
+        return np_quat_apply_inverse(body_quat_w[:, 0, :], asset.data.gravity_vec_w)
     return asset.data.projected_gravity_b
 
 

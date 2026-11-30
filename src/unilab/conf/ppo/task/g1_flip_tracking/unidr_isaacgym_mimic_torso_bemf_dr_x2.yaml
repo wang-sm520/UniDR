@@ -1,0 +1,10 @@
+# @package _global_
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_bemf_dr_x2
+  - _self_
+
+training:
+  sim_backend: isaacgym
+
+env:
+  isaacgym_device_id: 0

@@ -55,9 +55,19 @@ class _FutureReference(ManagerTermBase):
     def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
         super().__init__(env)
         self.command = _command(env, cfg.params.get("command_name", "motion"))
-        # The critic/rewards may keep torso_link as their motion anchor. Actor
-        # root windows are explicitly pelvis-based and do not change that owner.
-        self._root_body_idx = self.command.cfg.body_names.index("pelvis")
+        # Actor root windows default to pelvis for backward compatibility, and can
+        # opt into another tracked body (e.g. torso_link for torso-IMU policies)
+        # without changing the critic/reward motion anchor owner.
+        body_name = cfg.params.get("body_name", "pelvis")
+        if not isinstance(body_name, str) or not body_name:
+            raise ValueError("body_name must be a non-empty string")
+        if body_name not in self.command.cfg.body_names:
+            raise ValueError(
+                f"body_name {body_name!r} is not in motion command body_names "
+                f"{list(self.command.cfg.body_names)}"
+            )
+        self._body_name = body_name
+        self._root_body_idx = self.command.cfg.body_names.index(body_name)
         steps = cfg.params.get("future_steps", FUTURE_STEPS)
         if (
             not isinstance(steps, (tuple, list))
@@ -95,7 +105,7 @@ class ref_joint_pos_future(_FutureReference):
 
 
 class ref_root_ori_future_b(_FutureReference):
-    """Reference pelvis orientation in the current robot pelvis frame.
+    """Reference root-body orientation in the current robot body frame.
 
     Matches motion_anchor_ori_b: [R00, R01, R10, R11, R20, R21], the first
     two matrix columns flattened by rows. MimicLite's first-two-rows layout is
@@ -107,12 +117,17 @@ class ref_root_ori_future_b(_FutureReference):
         env: ManagerBasedRlEnv,
         command_name: str = "motion",
         future_steps: tuple[int, ...] | list[int] = FUTURE_STEPS,
+        body_name: str = "pelvis",
     ) -> np.ndarray:
         del env, command_name, future_steps
+        if body_name != self._body_name:
+            raise ValueError(
+                f"ref_root_ori_future_b was bound to body_name {self._body_name!r}, got {body_name!r}"
+            )
         command = self.command
         reference = command.motion.body_quat_w[self._frames(), self._root_body_idx]
-        robot_pelvis = command.robot_body_quat_w[:, self._root_body_idx]
-        robot_inverse = np_quat_conjugate_batched(robot_pelvis)[:, None, :]
+        robot_body = command.robot_body_quat_w[:, self._root_body_idx]
+        robot_inverse = np_quat_conjugate_batched(robot_body)[:, None, :]
         relative = np_quat_mul_batched(robot_inverse, reference)
         return np_matrix_first_two_cols_from_quat(relative).reshape(self.num_envs, -1)
 
@@ -125,15 +140,20 @@ class ref_root_pos_future_local(_FutureReference):
         env: ManagerBasedRlEnv,
         command_name: str = "motion",
         future_steps: tuple[int, ...] | list[int] = FUTURE_STEPS,
+        body_name: str = "pelvis",
     ) -> np.ndarray:
         del env, command_name, future_steps
+        if body_name != self._body_name:
+            raise ValueError(
+                f"ref_root_pos_future_local was bound to body_name {self._body_name!r}, got {body_name!r}"
+            )
         command = self.command
         motion = command.motion
-        pelvis = self._root_body_idx
-        current_pos = motion.body_pos_w[command.time_steps, pelvis].copy()
+        body = self._root_body_idx
+        current_pos = motion.body_pos_w[command.time_steps, body].copy()
         current_pos[:, 2] = 0.0
-        current_yaw = projected_yaw_quat(motion.body_quat_w[command.time_steps, pelvis])
-        displacement = motion.body_pos_w[self._frames(), pelvis] - current_pos[:, None, :]
+        current_yaw = projected_yaw_quat(motion.body_quat_w[command.time_steps, body])
+        displacement = motion.body_pos_w[self._frames(), body] - current_pos[:, None, :]
         local = np_quat_apply_inverse_batched(current_yaw[:, None, :], displacement)
         # Heading projection uses float64 in both independent implementations.
         # Preserve the environment/IPC float32 observation contract at this seam.

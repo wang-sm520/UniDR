@@ -227,6 +227,9 @@ class _WorkerContext:
             list(payload.get("dr_geoms", [])),
             self.use_gpu_pipeline,
             self.use_gpu_physx,
+            pd_stiffness=self._pd_stiffness,
+            pd_damping=self._pd_damping,
+            torch_mod=self.torch,
         )
         self._body_com = self._dr.defaults["body_ipos"].copy()
         self.gym.prepare_sim(self.sim)
@@ -301,10 +304,26 @@ class _WorkerContext:
             dof_props["friction"][dof_index] = 0.0
             dof_props["effort"][dof_index] = float(effort_arr[dof_index])
             dof_props["armature"][dof_index] = float(armature_arr[dof_index])
-        self._pd_stiffness = self.torch.from_numpy(stiffness_arr).to(self.device).unsqueeze(0)
-        self._pd_damping = self.torch.from_numpy(damping_arr).to(self.device).unsqueeze(0)
+        self._pd_stiffness = (
+            self.torch.from_numpy(stiffness_arr)
+            .to(self.device)
+            .unsqueeze(0)
+            .repeat(self.num_envs, 1)
+            .contiguous()
+        )
+        self._pd_damping = (
+            self.torch.from_numpy(damping_arr)
+            .to(self.device)
+            .unsqueeze(0)
+            .repeat(self.num_envs, 1)
+            .contiguous()
+        )
         self._pd_effort = self.torch.from_numpy(effort_arr).to(self.device).unsqueeze(0)
-        self._coulomb_slope = self.torch.from_numpy(armature_arr / float(self.sim_dt)).to(self.device).unsqueeze(0)
+        self._coulomb_slope = (
+            self.torch.from_numpy(armature_arr / float(self.sim_dt))
+            .to(self.device)
+            .unsqueeze(0)
+        )
         self._coulomb_limit = self.torch.from_numpy(friction_arr).to(self.device).unsqueeze(0)
 
     def _apply_initial_keyframe(self, qpos_values: Any, joint_names: Any) -> None:

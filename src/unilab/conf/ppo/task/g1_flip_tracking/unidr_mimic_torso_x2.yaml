@@ -1,0 +1,25 @@
+# @package _global_
+# Exp1: Torso-IMU 839-D MimicLite C5 actor (no pelvis IMU dependency).
+# Keeps all rewards, hyperparams, and x2 perturbations identical to unidr_mimic_x2.
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_x2
+  - _self_
+
+env:
+  observations:
+    actor:
+      terms:
+        ref_root_ori_future_b:
+          params:
+            body_name: torso_link
+        ref_root_pos_future_local:
+          params:
+            body_name: torso_link
+        root_ang_vel_history:
+          params: {sensor_name: torso_gyro}
+        projected_gravity_history:
+          params:
+            asset_cfg:
+              _target_: unilab.managers.SceneEntityCfg
+              name: robot
+              body_names: [torso_link]

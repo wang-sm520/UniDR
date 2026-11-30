@@ -56,6 +56,7 @@ from unilab.envs.mdp.observations import (
 from unilab.envs.mdp.recorders import LifecycleCounterRecorder as LifecycleCounterRecorder
 from unilab.envs.mdp.rewards import action_acc_l2 as action_acc_l2
 from unilab.envs.mdp.rewards import action_rate_l2 as action_rate_l2
+from unilab.envs.mdp.rewards import actuator_bemf_excess_l2 as actuator_bemf_excess_l2
 from unilab.envs.mdp.rewards import (
     body_angular_velocity_penalty as body_angular_velocity_penalty,
 )
@@ -64,6 +65,7 @@ from unilab.envs.mdp.rewards import is_alive as is_alive
 from unilab.envs.mdp.rewards import is_terminated as is_terminated
 from unilab.envs.mdp.rewards import joint_pos_limits as joint_pos_limits
 from unilab.envs.mdp.rewards import joint_vel_l2 as joint_vel_l2
+from unilab.envs.mdp.rewards import joint_vel_limits_l2 as joint_vel_limits_l2
 from unilab.envs.mdp.rewards import posture as posture
 from unilab.envs.mdp.rewards import root_height as root_height
 from unilab.envs.mdp.rewards import track_angular_velocity as track_angular_velocity
@@ -93,6 +95,7 @@ __all__ = [
     "UniformPoseCommandCfg",
     "action_acc_l2",
     "action_rate_l2",
+    "actuator_bemf_excess_l2",
     "apply_body_impulse",
     "base_ang_vel",
     "base_ang_vel_imu_misaligned",
@@ -111,6 +114,7 @@ __all__ = [
     "joint_pos_limits",
     "joint_vel_rel",
     "joint_vel_l2",
+    "joint_vel_limits_l2",
     "last_action",
     "nan_detection",
     "pd_gains",

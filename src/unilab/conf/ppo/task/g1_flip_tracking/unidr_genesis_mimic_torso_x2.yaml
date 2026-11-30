@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_x2
+  - _self_
+
+training:
+  sim_backend: genesis
+
+env:
+  genesis_device_id: 0
+  genesis_integrator: implicitfast
+  scene:
+    entities:
+      robot:
+        geom_names: null

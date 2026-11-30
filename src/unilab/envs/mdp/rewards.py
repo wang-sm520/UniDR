@@ -343,15 +343,152 @@ class variable_posture(ManagerTermBase):
         return np.exp(-np.mean(error_squared / np.square(std), axis=1))
 
 
+class joint_vel_limits_l2(ManagerTermBase):
+    """Hinge L2 penalty when ``|dq|`` exceeds ``margin * velocity_limit`` per joint.
+
+    Zero inside the safe speed band; strictly backend-agnostic.
+    """
+
+    _allowed_params: ClassVar[frozenset[str]] = frozenset(
+        {"velocity_limits", "margin", "asset_cfg"}
+    )
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(env)
+        unexpected = set(cfg.params) - self._allowed_params
+        if unexpected:
+            raise TypeError(f"{self.name} received unsupported parameters: {sorted(unexpected)}")
+        asset_cfg = cfg.params.get("asset_cfg", _DEFAULT_ASSET_CFG)
+        if not isinstance(asset_cfg, SceneEntityCfg):
+            raise TypeError(f"{self.name} asset_cfg must be a SceneEntityCfg")
+        asset = cast("Entity", env.scene[asset_cfg.name])
+        margin = _positive_std(f"{self.name} margin", cfg.params.get("margin", 0.85))
+        if margin > 1.0:
+            raise ValueError(f"{self.name} margin must be in (0, 1], got {margin}")
+        self._asset_cfg = asset_cfg
+        self._margin = margin
+        self._vel_limits = _resolve_std_dict(
+            self.name,
+            "velocity_limits",
+            cfg.params.get("velocity_limits"),
+            _selected_joint_names(asset, asset_cfg),
+        )
+
+    def __call__(self, env: ManagerBasedRlEnv, **params: object) -> np.ndarray:
+        del params
+        asset = cast("Entity", env.scene[self._asset_cfg.name])
+        dq = asset.data.joint_vel[:, self._asset_cfg.joint_ids]
+        excess = np.maximum(np.abs(dq) / self._vel_limits - self._margin, 0.0)
+        return np.sum(np.square(excess), axis=1).astype(np.float32, copy=False)
+
+
+class actuator_bemf_excess_l2(ManagerTermBase):
+    """Hinge L2 penalty for positive-power PD torque exceeding a linear BEMF envelope.
+
+    For each selected joint:
+      ``tau_pd = kp * (q_target - q) - kd * dq``
+      ``tau_safe = effort_margin * tau_max * clip(1 - |dq| / (velocity_margin * w_max), 0, 1)``
+    Penalizes only motoring (``tau_pd * dq > 0``) where ``|tau_pd| > tau_safe``:
+      ``sum((ReLU(|tau_pd| - tau_safe) / tau_max)^2)``
+    Braking / energy absorption (``tau_pd * dq <= 0``) and operation inside the
+    safe envelope receive zero penalty.
+    """
+
+    _allowed_params: ClassVar[frozenset[str]] = frozenset(
+        {
+            "effort_limits",
+            "velocity_limits",
+            "effort_margin",
+            "velocity_margin",
+            "action_name",
+            "asset_cfg",
+        }
+    )
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(env)
+        unexpected = set(cfg.params) - self._allowed_params
+        if unexpected:
+            raise TypeError(f"{self.name} received unsupported parameters: {sorted(unexpected)}")
+        asset_cfg = cfg.params.get("asset_cfg", _DEFAULT_ASSET_CFG)
+        if not isinstance(asset_cfg, SceneEntityCfg):
+            raise TypeError(f"{self.name} asset_cfg must be a SceneEntityCfg")
+        action_name = cfg.params.get("action_name", "joint_pos")
+        if not isinstance(action_name, str) or not action_name:
+            raise ValueError(f"{self.name} action_name must be a non-empty string")
+        effort_margin = _positive_std(
+            f"{self.name} effort_margin", cfg.params.get("effort_margin", 0.90)
+        )
+        velocity_margin = _positive_std(
+            f"{self.name} velocity_margin", cfg.params.get("velocity_margin", 0.85)
+        )
+        if effort_margin > 1.0:
+            raise ValueError(f"{self.name} effort_margin must be in (0, 1], got {effort_margin}")
+        if velocity_margin > 1.0:
+            raise ValueError(
+                f"{self.name} velocity_margin must be in (0, 1], got {velocity_margin}"
+            )
+        asset = cast("Entity", env.scene[asset_cfg.name])
+        joint_names = _selected_joint_names(asset, asset_cfg)
+        if tuple(asset.actuator_names) != tuple(asset.joint_names):
+            raise ValueError(
+                f"{self.name} requires matching actuator and joint order on entity '{asset.name}'"
+            )
+        _, default_kp, default_kd = asset.bind_actuator_gain_write(
+            asset_cfg.joint_ids,
+            term_name=self.name,
+        )
+        kp_arr = np.asarray(default_kp, dtype=np.float64)
+        kd_arr = np.asarray(default_kd, dtype=np.float64)
+        if kp_arr.ndim == 2:
+            kp_arr = kp_arr[0]
+        if kd_arr.ndim == 2:
+            kd_arr = kd_arr[0]
+        if kp_arr.shape != (len(joint_names),) or kd_arr.shape != (len(joint_names),):
+            raise ValueError(
+                f"{self.name} nominal gains shape mismatch: kp={kp_arr.shape}, kd={kd_arr.shape}, "
+                f"expected ({len(joint_names)},)"
+            )
+        self._asset_cfg = asset_cfg
+        self._action_name = action_name
+        self._kp = kp_arr
+        self._kd = kd_arr
+        self._effort_limits = _resolve_std_dict(
+            self.name, "effort_limits", cfg.params.get("effort_limits"), joint_names
+        )
+        self._vel_limits = _resolve_std_dict(
+            self.name, "velocity_limits", cfg.params.get("velocity_limits"), joint_names
+        )
+        self._safe_effort = effort_margin * self._effort_limits
+        self._safe_vel = velocity_margin * self._vel_limits
+
+    def __call__(self, env: ManagerBasedRlEnv, **params: object) -> np.ndarray:
+        del params
+        asset = cast("Entity", env.scene[self._asset_cfg.name])
+        action_term = env.action_manager.get_term(self._action_name)
+        q_target = np.asarray(action_term.target, dtype=np.float64)[:, self._asset_cfg.joint_ids]
+        q = np.asarray(asset.data.joint_pos, dtype=np.float64)[:, self._asset_cfg.joint_ids]
+        dq = np.asarray(asset.data.joint_vel, dtype=np.float64)[:, self._asset_cfg.joint_ids]
+        tau_pd = self._kp * (q_target - q) - self._kd * dq
+        tau_safe = self._safe_effort * np.clip(1.0 - np.abs(dq) / self._safe_vel, 0.0, 1.0)
+        motoring = (tau_pd * dq) > 0.0
+        excess = np.where(motoring, np.maximum(np.abs(tau_pd) - tau_safe, 0.0), 0.0)
+        return np.sum(np.square(excess / self._effort_limits), axis=1).astype(
+            np.float32, copy=False
+        )
+
+
 __all__ = [
     "action_acc_l2",
     "action_rate_l2",
+    "actuator_bemf_excess_l2",
     "body_angular_velocity_penalty",
     "flat_orientation_l2",
     "is_alive",
     "is_terminated",
     "joint_pos_limits",
     "joint_vel_l2",
+    "joint_vel_limits_l2",
     "posture",
     "root_height",
     "track_angular_velocity",

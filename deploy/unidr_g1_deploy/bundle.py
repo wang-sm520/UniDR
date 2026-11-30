@@ -57,33 +57,110 @@ class ObsTerm:
     history_lags: tuple[int, ...] = ()
 
 
+def _is_valid_train_noise(noise: object) -> bool:
+    if noise is None:
+        return True
+    if not isinstance(noise, dict):
+        return False
+    if noise.get("_target_") != "unilab.managers._noise.UniformNoiseCfg":
+        return False
+    if noise.get("operation", "add") != "add":
+        return False
+    n_min = noise.get("n_min")
+    n_max = noise.get("n_max")
+    if isinstance(n_min, bool) or isinstance(n_max, bool):
+        return False
+    if not isinstance(n_min, (int, float)) or not isinstance(n_max, (int, float)):
+        return False
+    return bool(np.isfinite(n_min) and np.isfinite(n_max) and n_min <= n_max)
+
+
+def _is_torso_gravity_params(params: object) -> bool:
+    if not isinstance(params, dict) or set(params) != {"asset_cfg"}:
+        return False
+    asset_cfg = params["asset_cfg"]
+    if not isinstance(asset_cfg, dict):
+        return False
+    if asset_cfg.get("_target_") != "unilab.managers.SceneEntityCfg":
+        return False
+    if asset_cfg.get("name") != "robot":
+        return False
+    body_names = asset_cfg.get("body_names")
+    if body_names not in ("torso_link", ["torso_link"], ("torso_link",)):
+        return False
+    allowed_keys = {"_target_", "name", "body_names"}
+    return set(asset_cfg) <= allowed_keys
+
+
+def infer_imu_frame(manifest: dict) -> str:
+    declared = manifest.get("imu_frame")
+    if declared is not None:
+        if declared not in ("pelvis", "torso"):
+            raise ValueError(f"Unsupported imu_frame {declared!r}; expected 'pelvis' or 'torso'")
+        return str(declared)
+    for term in manifest["input"]["layout"]:
+        if term["name"] in ("root_ang_vel_history", "base_ang_vel"):
+            sensor = (term["owner"].get("params") or {}).get("sensor_name")
+            if sensor == "torso_gyro":
+                return "torso"
+            break
+    return "pelvis"
+
+
 def _parse_mimic_layout(manifest: dict) -> tuple[ObsTerm, ...]:
     layout = manifest["input"]["layout"]
     if [term["name"] for term in layout] != list(MIMIC_TERMS):
         raise ValueError("Mimic observations require the complete ordered eight-term layout")
+    imu_frame = infer_imu_frame(manifest)
+    torso = imu_frame == "torso"
     terms, offset = [], 0
     for term in layout:
         name = term["name"]
         width, func = MIMIC_TERMS[name]
         future = name.startswith("ref_")
         lags = () if future else (0, 1, 2) if name == "prev_actions" else HISTORY_LAGS
-        params = (
-            {"command_name": "motion", "future_steps": list(FUTURE_STEPS)}
-            if future
-            else {"sensor_name": "pelvis_gyro"}
-            if name == "root_ang_vel_history"
-            else {"command_name": "motion"}
-            if name == "joint_pos_history"
-            else None
-        )
         owner = term["owner"]
-        if owner["func"] != func or owner.get("params") != params:
+        if owner["func"] != func:
             raise ValueError(f"Unexpected owner for {name}: {owner}")
-        if any(owner.get(key) is not None for key in ("noise", "clip", "scale")) or any(
-            owner.get(key, 0) != 0
-            for key in ("delay_min_lag", "delay_max_lag", "delay_hold_prob", "delay_update_period")
+        actual_params = owner.get("params")
+        if name == "ref_joint_pos_future":
+            expected_params: object = {
+                "command_name": "motion",
+                "future_steps": list(FUTURE_STEPS),
+            }
+            params_ok = actual_params == expected_params
+        elif name in ("ref_root_ori_future_b", "ref_root_pos_future_local"):
+            base_params = {"command_name": "motion", "future_steps": list(FUTURE_STEPS)}
+            if torso:
+                params_ok = actual_params == {**base_params, "body_name": "torso_link"}
+            else:
+                params_ok = actual_params in (base_params, {**base_params, "body_name": "pelvis"})
+        elif name == "root_ang_vel_history":
+            params_ok = actual_params == {
+                "sensor_name": "torso_gyro" if torso else "pelvis_gyro"
+            }
+        elif name == "projected_gravity_history":
+            params_ok = _is_torso_gravity_params(actual_params) if torso else actual_params is None
+        elif name == "joint_pos_history":
+            params_ok = actual_params == {"command_name": "motion"}
+        else:
+            params_ok = actual_params is None
+        if not params_ok:
+            raise ValueError(f"Unexpected owner for {name}: {owner}")
+        if (
+            not _is_valid_train_noise(owner.get("noise"))
+            or any(owner.get(key) is not None for key in ("clip", "scale"))
+            or any(
+                owner.get(key, 0) != 0
+                for key in (
+                    "delay_min_lag",
+                    "delay_max_lag",
+                    "delay_hold_prob",
+                    "delay_update_period",
+                )
+            )
         ):
-            raise ValueError(f"Mimic term {name} must have no noise, clip, scale or delay")
+            raise ValueError(f"Mimic term {name} must have no invalid noise, clip, scale or delay")
         capacity = 1 if future else max(lags) + 1
         if (
             term["offset"] != offset
@@ -174,6 +251,7 @@ class ReferenceMotion:
     anchor_quat: np.ndarray  # (N, 4) torso_link, world
     anchor_body_index: int
     pelvis_pos: np.ndarray | None = None  # (N, 3) world; optional for legacy constructors
+    anchor_pos: np.ndarray | None = None  # (N, 3) torso_link, world; optional for legacy constructors
 
     @property
     def num_frames(self) -> int:
@@ -232,6 +310,7 @@ class ReferenceMotion:
             quat_normalize(body_quat[:, index]),
             index,
             body_pos[:, 1],
+            body_pos[:, index],
         )
 
     def frame(self, k: int) -> int:
@@ -253,6 +332,7 @@ class ReferenceMotion:
             rep(self.anchor_quat),
             self.anchor_body_index,
             None if self.pelvis_pos is None else rep(self.pelvis_pos),
+            None if self.anchor_pos is None else rep(self.anchor_pos),
         )
 
     def with_hold(self, hold_seconds: float) -> ReferenceMotion:
@@ -270,6 +350,7 @@ class ReferenceMotion:
             rep(self.anchor_quat),
             self.anchor_body_index,
             None if self.pelvis_pos is None else rep(self.pelvis_pos),
+            None if self.anchor_pos is None else rep(self.anchor_pos),
         )
 
     def with_settle(self, blend_seconds: float, hold_seconds: float) -> ReferenceMotion:
@@ -318,6 +399,11 @@ class ReferenceMotion:
             else np.concatenate(
                 (self.pelvis_pos, np.repeat(self.pelvis_pos[-1:], blend + hold, axis=0))
             ),
+            None
+            if self.anchor_pos is None
+            else np.concatenate(
+                (self.anchor_pos, np.repeat(self.anchor_pos[-1:], blend + hold, axis=0))
+            ),
         )
 
 
@@ -338,6 +424,7 @@ class PolicyBundle:
     input_name: str
     output_name: str
     layout: tuple[ObsTerm, ...]
+    imu_frame: str = "pelvis"
 
     @property
     def obs_dim(self) -> int:
@@ -429,6 +516,7 @@ def load_bundle(
         input_name=manifest["input"]["name"],
         output_name=manifest["output"]["name"],
         layout=layout,
+        imu_frame=infer_imu_frame(manifest),
     )
 
 

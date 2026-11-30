@@ -14,7 +14,6 @@ import time
 from typing import Any
 
 import numpy as np
-
 from unidr_g1_deploy.controller import MotorCommand
 from unidr_g1_deploy.g1 import (
     HG_MOTOR_SLOTS,
@@ -275,10 +274,14 @@ def decode_robot_state(msg: Any, stamp: float, *, secondary_imu_msg: Any | None 
         t = m.temperature
         temp[i] = t[0] if t[0] >= t[1] else t[1]
         tau[i] = m.tau_est
+    torso_quat_override = None
+    torso_gyro = None
     if secondary_imu_msg is not None:
+        torso_quat_override = np.array(secondary_imu_msg.quaternion, dtype=np.float64)
+        torso_gyro = np.array(secondary_imu_msg.gyroscope, dtype=np.float64)
         pelvis_quat, gyro = pelvis_from_torso_imu(
-            secondary_imu_msg.quaternion,
-            secondary_imu_msg.gyroscope,
+            torso_quat_override,
+            torso_gyro,
             q[WAIST_YAW : WAIST_PITCH + 1],
             dq[WAIST_YAW : WAIST_PITCH + 1],
         )
@@ -291,6 +294,8 @@ def decode_robot_state(msg: Any, stamp: float, *, secondary_imu_msg: Any | None 
         joint_pos=q,
         joint_vel=dq,
         stamp=stamp,
+        torso_quat_override=torso_quat_override,
+        torso_gyro=torso_gyro,
         motor_temperature=temp,
         motor_tau_est=tau,
     )

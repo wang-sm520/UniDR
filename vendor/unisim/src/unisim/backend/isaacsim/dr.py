@@ -25,6 +25,7 @@ class NativeDR:
         self.ctx = ctx
         self.view = ctx.robot.root_physx_view
         self.order = ctx.native_body_for_contract
+        self.joint_order = ctx.native_joint_for_contract
         self.geoms = geoms
         self.groups: list[tuple[np.ndarray, slice]] = []
         self.friction_reason = ""
@@ -69,6 +70,8 @@ class NativeDR:
         result = {
             "body_mass": array(self.view.get_masses())[:, self.order],
             "body_ipos": array(self.view.get_coms())[:, self.order, :3],
+            "kp": array(self.view.get_dof_stiffnesses())[:, self.joint_order],
+            "kd": array(self.view.get_dof_dampings())[:, self.joint_order],
         }
         if not self.friction_reason:
             result["geom_friction"] = self._read_friction()
@@ -130,6 +133,26 @@ class NativeDR:
                 native[body_ids, :3] = values
                 if np.any(changed):
                     body_view.set_coms(self.tensor(native), self.indices(body_ids[changed]))
+            elif term == "kp":
+                native = np.empty((len(rows), len(self.joint_order)), dtype=np.float32)
+                native[:, self.joint_order] = values
+                gpu_ids = self.ctx.torch.as_tensor(
+                    rows, dtype=self.ctx.torch.long, device=self.ctx.device
+                )
+                tensor_kp = self.ctx.torch.as_tensor(
+                    native, dtype=self.ctx.torch.float32, device=self.ctx.device
+                )
+                self.ctx.robot.write_joint_stiffness_to_sim(tensor_kp, env_ids=gpu_ids)
+            elif term == "kd":
+                native = np.empty((len(rows), len(self.joint_order)), dtype=np.float32)
+                native[:, self.joint_order] = values
+                gpu_ids = self.ctx.torch.as_tensor(
+                    rows, dtype=self.ctx.torch.long, device=self.ctx.device
+                )
+                tensor_kd = self.ctx.torch.as_tensor(
+                    native, dtype=self.ctx.torch.float32, device=self.ctx.device
+                )
+                self.ctx.robot.write_joint_damping_to_sim(tensor_kd, env_ids=gpu_ids)
             else:
                 for logical, shapes in self.groups:
                     material_expected[rows, shapes, :2] = values[:, logical[:1], :1]

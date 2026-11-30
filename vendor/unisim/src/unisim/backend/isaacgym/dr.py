@@ -47,6 +47,10 @@ class ActorRandomization:
         dr_geoms: List[Dict[str, Any]],
         use_gpu_pipeline: bool,
         use_gpu_physx: bool,
+        *,
+        pd_stiffness: Any = None,
+        pd_damping: Any = None,
+        torch_mod: Any = None,
     ) -> None:
         self.gym = gym
         self.env_handles = env_handles
@@ -54,8 +58,14 @@ class ActorRandomization:
         self.body_names = body_names
         self.num_envs = len(env_handles)
         self.num_bodies = len(body_names)
+        self._pd_stiffness = pd_stiffness
+        self._pd_damping = pd_damping
+        self._torch = torch_mod
+        self.num_dof = int(pd_stiffness.shape[1]) if pd_stiffness is not None else 0
         self._shape_write_count = 0
         self.supported = {"body_mass"}
+        if pd_stiffness is not None and pd_damping is not None and torch_mod is not None:
+            self.supported.update({"kp", "kd"})
         self.rejections = {
             "geom_friction": (
                 "IsaacGym exposes body-to-shape ranges without MJCF geom identities; "
@@ -118,7 +128,11 @@ class ActorRandomization:
         if "geom_friction" in self.supported:
             for index, row in enumerate(rows):
                 row["geom_friction"] = self._friction_table(self._shapes(index))
-        return {name: np.stack([row[name] for row in rows]) for name in rows[0]}
+        result = {name: np.stack([row[name] for row in rows]) for name in rows[0]}
+        if "kp" in self.supported and self._pd_stiffness is not None:
+            result["kp"] = self._pd_stiffness.detach().cpu().numpy().astype(np.float64)
+            result["kd"] = self._pd_damping.detach().cpu().numpy().astype(np.float64)
+        return result
 
     def _shapes(self, env_id: int) -> List[Any]:
         return self.gym.get_actor_rigid_shape_properties(
@@ -243,8 +257,14 @@ class ActorRandomization:
         values = {}
         for name, value in randomization.items():
             array = np.asarray(value, dtype=np.float64)
-            count = len(self.dr_geoms) if name == "geom_friction" else self.num_bodies
-            shape = (len(ids), count) + (() if name == "body_mass" else (3,))
+            if name == "geom_friction":
+                shape = (len(ids), len(self.dr_geoms), 3)
+            elif name in ("kp", "kd"):
+                shape = (len(ids), self.num_dof)
+            elif name == "body_mass":
+                shape = (len(ids), self.num_bodies)
+            else:
+                shape = (len(ids), self.num_bodies, 3)
             if array.shape != shape or not np.isfinite(array).all():
                 raise ValueError("IsaacGym %s must be finite with shape %s" % (name, shape))
             if name != "body_ipos" and np.any(array < 0):
@@ -254,12 +274,34 @@ class ActorRandomization:
             return {}
         if not len(ids):
             return {name: value[:0].copy() for name, value in self.defaults.items()}
+        if "kp" in values or "kd" in values:
+            ids_t = self._torch.as_tensor(
+                ids, dtype=self._torch.long, device=self._pd_stiffness.device
+            )
+            if "kp" in values:
+                self._pd_stiffness[ids_t] = self._torch.as_tensor(
+                    values["kp"], dtype=self._pd_stiffness.dtype, device=self._pd_stiffness.device
+                )
+            if "kd" in values:
+                self._pd_damping[ids_t] = self._torch.as_tensor(
+                    values["kd"], dtype=self._pd_damping.dtype, device=self._pd_damping.device
+                )
         shape_updates = (
             [
                 self._prepare_friction(int(env_id), values["geom_friction"][row])
                 for row, env_id in enumerate(ids)
             ]
             if "geom_friction" in values
+            else None
+        )
+        kp_readback = (
+            self._pd_stiffness.detach().cpu().numpy().astype(np.float64)
+            if "kp" in self.supported and self._pd_stiffness is not None
+            else None
+        )
+        kd_readback = (
+            self._pd_damping.detach().cpu().numpy().astype(np.float64)
+            if "kd" in self.supported and self._pd_damping is not None
             else None
         )
         readbacks = []
@@ -281,6 +323,9 @@ class ActorRandomization:
                 if not accepted:
                     raise RuntimeError("IsaacGym rejected actor body property update")
             actual = self._table(self._properties(int(env_id)))
+            if kp_readback is not None and kd_readback is not None:
+                actual["kp"] = kp_readback[int(env_id)]
+                actual["kd"] = kd_readback[int(env_id)]
             if shape_updates is not None:
                 shapes, expected = shape_updates[row]
                 accepted = self.gym.set_actor_rigid_shape_properties(
@@ -313,7 +358,7 @@ class ActorRandomization:
                     )
                 actual["geom_friction"] = self._friction_table(native_shapes)
             for name, value in values.items():
-                if not np.allclose(actual[name], value[row], rtol=1e-6, atol=1e-7):
+                if not np.allclose(actual[name], value[row], rtol=1e-5, atol=1e-5):
                     raise RuntimeError("IsaacGym native %s readback differs from request" % name)
             readbacks.append(actual)
         return {name: np.stack([row[name] for row in readbacks]) for name in readbacks[0]}

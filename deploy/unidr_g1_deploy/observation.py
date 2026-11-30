@@ -49,6 +49,7 @@ class RobotState:
     joint_vel: np.ndarray  # (29,)
     stamp: float = 0.0
     torso_quat_override: np.ndarray | None = None  # e.g. a torso IMU; None = waist FK
+    torso_gyro: np.ndarray | None = None  # (3,) rad/s, torso IMU body frame (rt/secondary_imu)
     motor_temperature: np.ndarray | None = None  # (29,) deg C, logging only
     motor_tau_est: np.ndarray | None = None  # (29,) N m, logging only
 
@@ -63,6 +64,17 @@ class RobotState:
                 raise ValueError(f"RobotState.{name} must be finite with shape {shape}")
         if abs(float(np.linalg.norm(self.pelvis_quat)) - 1.0) > 1e-2:
             raise ValueError("RobotState.pelvis_quat is not a unit quaternion")
+        if self.torso_quat_override is not None:
+            if (
+                np.shape(self.torso_quat_override) != (4,)
+                or not np.isfinite(self.torso_quat_override).all()
+            ):
+                raise ValueError("RobotState.torso_quat_override must be finite with shape (4,)")
+            if abs(float(np.linalg.norm(self.torso_quat_override)) - 1.0) > 1e-2:
+                raise ValueError("RobotState.torso_quat_override is not a unit quaternion")
+        if self.torso_gyro is not None:
+            if np.shape(self.torso_gyro) != (3,) or not np.isfinite(self.torso_gyro).all():
+                raise ValueError("RobotState.torso_gyro must be finite with shape (3,)")
 
     @property
     def torso_quat(self) -> np.ndarray:
@@ -79,15 +91,21 @@ class ObservationBuilder:
         self.default_joint_pos = bundle.default_joint_pos
         self.layout = bundle.layout
         self.dim = bundle.obs_dim
+        self.imu_frame = bundle.imu_frame
         self.align = IDENTITY.copy()
         if any(term.future_steps for term in self.layout):
-            position = self.reference.pelvis_pos
+            position = (
+                self.reference.anchor_pos
+                if self.imu_frame == "torso"
+                else self.reference.pelvis_pos
+            )
+            label = "torso" if self.imu_frame == "torso" else "pelvis"
             if (
                 position is None
                 or position.shape != (self.reference.num_frames, 3)
                 or not np.isfinite(position).all()
             ):
-                raise ValueError("Mimic observations require finite reference pelvis positions")
+                raise ValueError(f"Mimic observations require finite reference {label} positions")
         self.reset()
 
     def reset(self) -> None:
@@ -146,22 +164,39 @@ class ObservationBuilder:
             if name == "ref_joint_pos_future":
                 return self.reference.joint_pos[frames].reshape(-1)
             if name == "ref_root_ori_future_b":
-                reference = quat_mul(self.align, self.reference.pelvis_quat[frames])
-                relative = quat_mul(quat_conj(quat_normalize(state.pelvis_quat)), reference)
+                if self.imu_frame == "torso":
+                    reference = quat_mul(self.align, self.reference.anchor_quat[frames])
+                    robot_quat = state.torso_quat
+                else:
+                    reference = quat_mul(self.align, self.reference.pelvis_quat[frames])
+                    robot_quat = quat_normalize(state.pelvis_quat)
+                relative = quat_mul(quat_conj(robot_quat), reference)
                 return quat_to_rot6d(relative).reshape(-1)
             if name == "ref_root_pos_future_local":
-                position = self.reference.pelvis_pos
+                if self.imu_frame == "torso":
+                    position = self.reference.anchor_pos
+                    ref_quat_k = self.reference.anchor_quat[k]
+                else:
+                    position = self.reference.pelvis_pos
+                    ref_quat_k = self.reference.pelvis_quat[k]
+                assert position is not None
                 anchor = position[k].copy()
                 anchor[2] = 0.0
                 displacement = position[frames] - anchor
-                return quat_rotate_inverse(
-                    projected_yaw_quat(self.reference.pelvis_quat[k]), displacement
-                ).reshape(-1)
+                return quat_rotate_inverse(projected_yaw_quat(ref_quat_k), displacement).reshape(
+                    -1
+                )
         if name == "command":
             return np.concatenate((self.reference.joint_pos[k], self.reference.joint_vel[k]))
         if name == "motion_anchor_ori_b":
             return self.anchor_ori_b(state, k)
         if name in ("base_ang_vel", "root_ang_vel_history"):
+            if self.imu_frame == "torso":
+                if state.torso_gyro is None:
+                    raise ValueError(
+                        "Torso-IMU policy requires RobotState.torso_gyro (rt/secondary_imu)"
+                    )
+                return np.asarray(state.torso_gyro, dtype=np.float64)
             return np.asarray(state.gyro, dtype=np.float64)
         if name in ("joint_pos", "joint_pos_history"):
             return np.asarray(state.joint_pos, dtype=np.float64) - self.default_joint_pos
@@ -170,6 +205,10 @@ class ObservationBuilder:
         if name in ("actions", "prev_actions"):
             return np.asarray(last_action, dtype=np.float64)
         if name in ("projected_gravity", "projected_gravity_history"):
-            quat = quat_normalize(state.pelvis_quat)
+            quat = (
+                state.torso_quat
+                if self.imu_frame == "torso"
+                else quat_normalize(state.pelvis_quat)
+            )
             return quat_rotate_inverse(quat, np.array([0.0, 0.0, -1.0]))
         raise ValueError(f"Unsupported observation term {name!r}")

@@ -1,0 +1,10 @@
+# @package _global_
+# Exp1 single-source Isaac Sim baseline (Torso-IMU 839-D, 4096 envs, 10k iters).
+defaults:
+  - /task/g1_flip_tracking/unidr_isaacsim_mimic_torso_x2
+  - _self_
+
+algo:
+  num_envs: 4096
+  max_iterations: 10000
+  save_interval: 500
