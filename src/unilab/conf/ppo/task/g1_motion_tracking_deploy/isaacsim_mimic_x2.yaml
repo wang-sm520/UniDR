@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+  - /task/g1_flip_tracking/isaacsim_mimic_x2
+  - _self_
+
+training:
+  task_name: G1MotionTrackingDeploy
+
+env:
+  # One complete 870-frame dance starting at frame zero, at 50 Hz.
+  max_episode_seconds: 17.4
+  commands:
+    motion:
+      params:
+        motion_file: motions/g1/dance1_subject2_part.npz
