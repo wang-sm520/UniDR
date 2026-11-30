@@ -170,3 +170,54 @@ def test_torque_actuation_requires_small_timestep(g1_xml):
     robot = SimRobot(scene, actuation="torque", timestep=0.002)
     assert np.all(robot.model.actuator_ctrlrange[robot.act, 1] == robot.effort)
     assert robot.effort.max() > 100  # knee/hip torque limits, not joint-angle ranges
+
+
+def test_finish_to_loco_runs_loco_step_immediately_on_handover_tick(bundle):
+    """Regression: clip end -> LOCO must compute loco's first target on the exact handover tick,
+    never pairing the stale MIMIC target with loco's higher kp/kd for 20 ms."""
+
+    class FakeLoco:
+        def __init__(self):
+            self.kp = np.full(29, 200.0)
+            self.kd = np.full(29, 5.0)
+            self.resets = 0
+            self.steps = 0
+            self.target = np.full(29, 0.123)
+
+        def reset(self, state):
+            self.resets += 1
+
+        def step(self, state):
+            self.steps += 1
+            return self.target.copy()
+
+    loco = FakeLoco()
+    policy = FakePolicy(value=2.0)  # distinct non-zero mimic target
+    cfg = ControllerConfig(tick_dt=0.010, fixstand_duration=0.02, end_frame=2, end_mode="loco")
+    ctrl = MotionController(bundle, policy, cfg, locomotion=loco)
+    ctrl.request("stand")
+    ctrl.tick(_state(bundle, stamp=0.0), 0.0)
+    ctrl.tick(_state(bundle, stamp=0.03), 0.03)
+    ctrl.request("start")
+    # Frame 0 (t=0.04, 0.05), Frame 1 (t=0.06, 0.07) -> _frame reaches end_frame=2
+    for i in range(4):
+        t = 0.04 + i * 0.01
+        cmd = ctrl.tick(_state(bundle, stamp=t), t)
+        assert ctrl.mode is Mode.MIMIC
+        assert np.allclose(cmd.kp, bundle.kp)
+    assert policy.calls == 2 and loco.steps == 0
+
+    # Handover tick (t=0.08): MUST switch to LOCO and immediately run loco.step()!
+    cmd_handover = ctrl.tick(_state(bundle, stamp=0.08), 0.08)
+    assert ctrl.completed and ctrl.mode is Mode.LOCO
+    assert loco.resets == 1 and loco.steps == 1
+    assert np.allclose(cmd_handover.kp, loco.kp)
+    assert np.allclose(cmd_handover.q, loco.target)
+
+    # Next hold tick (t=0.09): holds loco.target without stepping again.
+    cmd_hold = ctrl.tick(_state(bundle, stamp=0.09), 0.09)
+    assert loco.steps == 1 and np.allclose(cmd_hold.q, loco.target)
+
+    # Next policy tick (t=0.10, exactly 20 ms after handover): runs loco.step() #2!
+    cmd_step2 = ctrl.tick(_state(bundle, stamp=0.10), 0.10)
+    assert loco.steps == 2 and np.allclose(cmd_step2.q, loco.target)

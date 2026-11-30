@@ -297,6 +297,7 @@ class MotionController:
         self.completed = True
         if self.config.end_mode == "loco":
             self._enter_loco(state, now, f"clip end at frame {self._frame}")
+            self._target = self.locomotion.step(state)
             return
         if self.config.end_mode == "passive":
             self._passive(now, f"clip end at frame {self._frame}")
