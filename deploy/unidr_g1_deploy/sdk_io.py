@@ -17,6 +17,7 @@ from .observation import RobotState
 
 TOPIC_LOWCMD = "rt/lowcmd"
 TOPIC_LOWSTATE = "rt/lowstate"
+TOPIC_SECONDARY_IMU = "rt/secondary_imu"
 
 
 def init_channels(domain_id: int, interface: str | None) -> None:

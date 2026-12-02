@@ -414,12 +414,14 @@ class G1LiveController:
             "layout": self.bindings.layout,
             "dance": {
                 "obs_dim": dance_b.obs_dim,
+                "imu_frame": dance_b.imu_frame,
                 "frames": dance_b.reference.num_frames,
                 "duration_s": dance_b.reference.duration,
                 "sha256": dance_b.checkpoint_sha256[:12],
             },
             "flip": {
                 "obs_dim": flip_b.obs_dim,
+                "imu_frame": flip_b.imu_frame,
                 "frames": flip_b.reference.num_frames,
                 "duration_s": flip_b.reference.duration,
                 "sha256": flip_b.checkpoint_sha256[:12],

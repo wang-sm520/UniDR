@@ -19,7 +19,7 @@ import numpy as np
 from .bundle import load_bundle
 from .controller import MotorCommand
 from .g1 import HG_MOTOR_SLOTS, NUM_JOINTS, RemoteState
-from .sdk_io import TOPIC_LOWCMD, TOPIC_LOWSTATE, init_channels
+from .sdk_io import TOPIC_LOWCMD, TOPIC_LOWSTATE, TOPIC_SECONDARY_IMU, init_channels
 from .sim import SimRobot, reference_initial_state
 
 
@@ -51,17 +51,45 @@ def main(argv: list[str] | None = None) -> int:
         "--remote-script", default=None, help="'t:KEY+KEY,...', t in s after controller online"
     )
     p.add_argument("--press-time", type=float, default=0.2)
+    p.add_argument(
+        "--bemf-scale",
+        type=float,
+        default=None,
+        help="Optional PMSM back-EMF no-load speed scale (e.g. 0.90; requires --actuation torque)",
+    )
+    p.add_argument(
+        "--extra-torso-mass",
+        type=float,
+        default=0.0,
+        help="Optional extra mass (kg) added to torso_link for hardware stress testing",
+    )
+    p.add_argument(
+        "--gear-fric",
+        type=float,
+        default=0.0,
+        help="Optional extra joint Coulomb friction (Nm) added to all 29 joints",
+    )
     p.add_argument("--domain", type=int, default=1)
     p.add_argument("--interface", default="lo")
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args(argv)
 
     from unitree_sdk2py.core.channel import ChannelPublisher, ChannelSubscriber
-    from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowState_
-    from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
+    from unitree_sdk2py.idl.default import (
+        unitree_hg_msg_dds__IMUState_,
+        unitree_hg_msg_dds__LowState_,
+    )
+    from unitree_sdk2py.idl.unitree_hg.msg.dds_ import IMUState_, LowCmd_, LowState_
 
     bundle = load_bundle(args.bundle)
-    robot = SimRobot(args.model, actuation=args.actuation, timestep=args.dt)
+    robot = SimRobot(
+        args.model,
+        actuation=args.actuation,
+        timestep=args.dt,
+        bemf_scale=args.bemf_scale,
+        extra_torso_mass=args.extra_torso_mass,
+        gear_fric=args.gear_fric,
+    )
     init = reference_initial_state(bundle.root / "reference_motion.npz", args.start_frame)
     init.root_lin_vel[:] = 0.0  # a robot on a gantry starts at rest
     init.root_ang_vel[:] = 0.0
@@ -95,14 +123,28 @@ def main(argv: list[str] | None = None) -> int:
     init_channels(args.domain, args.interface)
     pub = ChannelPublisher(TOPIC_LOWSTATE, LowState_)
     pub.Init()
+    sec_pub = ChannelPublisher(TOPIC_SECONDARY_IMU, IMUState_)
+    sec_pub.Init()
     sub = ChannelSubscriber(TOPIC_LOWCMD, LowCmd_)
     sub.Init(on_cmd, 10)
     msg = unitree_hg_msg_dds__LowState_()
     msg.mode_machine = 5  # G1 29-DoF
+    sec_msg = unitree_hg_msg_dds__IMUState_()
     script = parse_remote_script(args.remote_script)
 
     log = {
-        k: [] for k in ("time", "controller_time", "qpos", "qvel", "cmd_q", "cmd_kp", "cmd_count")
+        k: []
+        for k in (
+            "time",
+            "controller_time",
+            "qpos",
+            "qvel",
+            "cmd_q",
+            "cmd_kp",
+            "cmd_kd",
+            "tau_applied",
+            "cmd_count",
+        )
     }
     steps = int(round(args.duration / args.dt))
     start = time.monotonic()
@@ -125,8 +167,12 @@ def main(argv: list[str] | None = None) -> int:
             motor = msg.motor_state[i]
             motor.q = float(state.joint_pos[i]) if i < NUM_JOINTS else 0.0
             motor.dq = float(state.joint_vel[i]) if i < NUM_JOINTS else 0.0
+            motor.tau_est = float(robot.last_tau[i]) if i < NUM_JOINTS else 0.0
         buttons = frozenset().union(*[b for at, b in script if 0 <= at <= t < at + args.press_time])
         msg.wireless_remote = RemoteState.encode(buttons)
+        sec_msg.quaternion = [float(v) for v in state.torso_quat]
+        sec_msg.gyroscope = [float(v) for v in state.torso_gyro]
+        sec_pub.Write(sec_msg)
         pub.Write(msg)
         log["time"].append(robot.data.time)
         log["controller_time"].append(t)
@@ -134,16 +180,23 @@ def main(argv: list[str] | None = None) -> int:
         log["qvel"].append(robot.data.qvel.copy())
         log["cmd_q"].append(cmd.q)
         log["cmd_kp"].append(cmd.kp)
+        log["cmd_kd"].append(cmd.kd)
+        log["tau_applied"].append(robot.last_tau.copy())
         log["cmd_count"].append(count)
         delay = start + (step + 1) * args.dt - time.monotonic()
         if delay > 0:
             time.sleep(delay)
     sub.Close()
+    sec_pub.Close()
+    pub.Close()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     meta = dict(
         model=str(args.model.resolve()),
         actuation=args.actuation,
         dt=args.dt,
+        bemf_scale=args.bemf_scale,
+        extra_torso_mass=args.extra_torso_mass,
+        gear_fric=args.gear_fric,
         start_frame=args.start_frame,
         band_release=args.band_release,
         remote_script=args.remote_script,

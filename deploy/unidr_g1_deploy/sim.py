@@ -13,6 +13,7 @@ rotation): quaternion = pelvis orientation, gyro = pelvis angular velocity in bo
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,8 +21,53 @@ import mujoco
 import numpy as np
 
 from .controller import MotorCommand
-from .g1 import G1_29DOF_JOINT_NAMES, NUM_JOINTS
+from .g1 import G1_29DOF_JOINT_NAMES, NUM_JOINTS, WAIST_PITCH, WAIST_YAW
+from .math3d import quat_from_axis_angle, quat_mul, quat_rotate_inverse
 from .observation import RobotState
+
+# Unitree G1 29-DoF rated no-load motor angular speeds (rad/s, SDK motor order).
+G1_29DOF_W_MAX = np.array(
+    [
+        32, 20, 32, 20, 37, 37,
+        32, 20, 32, 20, 37, 37,
+        32, 37, 37,
+        37, 37, 37, 37, 37, 22, 22,
+        37, 37, 37, 37, 37, 22, 22,
+    ],
+    dtype=np.float64,
+)
+
+
+def torso_gyro_from_pelvis(
+    pelvis_gyro: np.ndarray,
+    waist_q: np.ndarray,
+    waist_dq: np.ndarray,
+) -> np.ndarray:
+    """Exact forward kinematics: pelvis body-frame angular velocity + waist encoders -> torso body-frame gyro.
+
+    Exact inverse of ``g1_live_io.pelvis_from_torso_imu`` for the G1 waist chain
+    Rz(waist_yaw) * Rx(waist_roll) * Ry(waist_pitch).
+    """
+    wy, wr, wp = float(waist_q[0]), float(waist_q[1]), float(waist_q[2])
+    dwy, dwr, dwp = float(waist_dq[0]), float(waist_dq[1]), float(waist_dq[2])
+    q_p2t = quat_mul(
+        quat_mul(
+            quat_from_axis_angle((0.0, 0.0, 1.0), wy),
+            quat_from_axis_angle((1.0, 0.0, 0.0), wr),
+        ),
+        quat_from_axis_angle((0.0, 1.0, 0.0), wp),
+    )
+    cy, sy = math.cos(wy), math.sin(wy)
+    cr, sr = math.cos(wr), math.sin(wr)
+    w_waist_in_pelvis = np.array(
+        [
+            dwr * cy - dwp * sy * cr,
+            dwr * sy + dwp * cy * cr,
+            dwy + dwp * sr,
+        ],
+        dtype=np.float64,
+    )
+    return quat_rotate_inverse(q_p2t, np.asarray(pelvis_gyro, dtype=np.float64) + w_waist_in_pelvis)
 
 
 @dataclass
@@ -42,12 +88,22 @@ class SimRobot:
         actuation: str = "position",
         timestep: float | None = None,
         pelvis_body: str = "pelvis",
+        bemf_scale: float | None = None,
+        w_max: np.ndarray | None = None,
+        extra_torso_mass: float = 0.0,
+        gear_fric: float = 0.0,
     ):
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         if timestep is not None:
             self.model.opt.timestep = timestep
         self.data = mujoco.MjData(self.model)
         self.actuation = actuation
+        self.bemf_scale = float(bemf_scale) if bemf_scale is not None else None
+        self.w_max = (
+            np.asarray(w_max, dtype=np.float64)
+            if w_max is not None
+            else G1_29DOF_W_MAX.copy()
+        )
         m = self.model
         joint_ids = [
             mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in G1_29DOF_JOINT_NAMES
@@ -60,6 +116,10 @@ class SimRobot:
         self.act = np.array([actuator_of_joint[j] for j in joint_ids])
         self.pelvis = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, pelvis_body)
         self.torso = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "torso_link")
+        if extra_torso_mass != 0.0:
+            m.body_mass[self.torso] += float(extra_torso_mass)
+        if gear_fric > 0.0:
+            m.dof_frictionloss[self.vadr] += float(gear_fric)
         free = [j for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE]
         if len(free) != 1 or m.jnt_bodyid[free[0]] != self.pelvis:
             raise ValueError("Expected one free joint on the pelvis")
@@ -79,6 +139,8 @@ class SimRobot:
         if actuation == "position":
             if not is_position:
                 raise ValueError("'position' actuation needs MJCF <position> actuators")
+            if self.bemf_scale is not None:
+                raise ValueError("bemf_scale requires actuation='torque'")
             m.actuator_forcelimited[self.act] = 1
         elif actuation == "torque":
             if m.opt.timestep > 0.002 + 1e-12:
@@ -94,6 +156,7 @@ class SimRobot:
         self._command = MotorCommand(
             q=np.zeros(NUM_JOINTS), kp=np.zeros(NUM_JOINTS), kd=np.zeros(NUM_JOINTS)
         )
+        self.last_tau = np.zeros(NUM_JOINTS, dtype=np.float64)
         self.band: np.ndarray | None = None  # gantry: pinned pelvis pose (pos+quat), None = free
 
     # ----------------------------------------------------------------- state
@@ -111,20 +174,29 @@ class SimRobot:
         mujoco.mj_forward(m, d)
 
     def state(self, stamp: float, *, unilab_imu_timing: bool = False) -> RobotState:
-        """Pelvis IMU and joint encoders.
+        """Pelvis + torso IMU and joint encoders.
 
-        Default: current values from qpos/qvel (the free joint's angular velocity is in the
-        body frame). ``unilab_imu_timing`` reproduces UniLab's MuJoCo observation, where
-        body poses and velocities (pelvis, gyro, torso) are the post-``mj_step`` derived
-        fields, one substep older than the encoders; used only for parity checks.
+        Default: current values from qpos/qvel (pelvis free-joint angular velocity in body
+        frame, torso gyro via exact waist FK matching ``torso_gyro`` sensor).
+        ``unilab_imu_timing`` reproduces UniLab's MuJoCo observation, where body poses and
+        velocities (pelvis, gyro, torso) are the post-``mj_step`` derived fields, one substep
+        older than the encoders; used only for parity checks.
         """
         d = self.data
+        joint_pos = d.qpos[self.qadr].copy()
+        joint_vel = d.qvel[self.vadr].copy()
+        pelvis_gyro = d.qvel[self.root_v + 3 : self.root_v + 6].copy()
         state = RobotState(
             pelvis_quat=d.qpos[self.root_q + 3 : self.root_q + 7].copy(),
-            gyro=d.qvel[self.root_v + 3 : self.root_v + 6].copy(),
-            joint_pos=d.qpos[self.qadr].copy(),
-            joint_vel=d.qvel[self.vadr].copy(),
+            gyro=pelvis_gyro,
+            joint_pos=joint_pos,
+            joint_vel=joint_vel,
             stamp=stamp,
+            torso_gyro=torso_gyro_from_pelvis(
+                pelvis_gyro,
+                joint_pos[WAIST_YAW : WAIST_PITCH + 1],
+                joint_vel[WAIST_YAW : WAIST_PITCH + 1],
+            ),
         )
         if unilab_imu_timing:
             vel = np.zeros(6)
@@ -132,6 +204,9 @@ class SimRobot:
             state.pelvis_quat = d.xquat[self.pelvis].copy()
             state.gyro = vel[:3].copy()
             state.torso_quat_override = d.xquat[self.torso].copy()
+            tvel = np.zeros(6)
+            mujoco.mj_objectVelocity(self.model, d, mujoco.mjtObj.mjOBJ_XBODY, self.torso, tvel, 1)
+            state.torso_gyro = tvel[:3].copy()
         return state
 
     @property
@@ -155,9 +230,26 @@ class SimRobot:
             d.ctrl[self.act] = c.q
             if np.any(c.dq) or np.any(c.tau):
                 d.qfrc_applied[self.vadr] = c.kd * c.dq + c.tau
+            self.last_tau = np.clip(
+                c.tau + c.kp * (c.q - d.qpos[self.qadr]) + c.kd * (c.dq - d.qvel[self.vadr]),
+                -self.effort,
+                self.effort,
+            )
         else:
-            tau = c.tau + c.kp * (c.q - d.qpos[self.qadr]) + c.kd * (c.dq - d.qvel[self.vadr])
-            d.ctrl[self.act] = np.clip(tau, -self.effort, self.effort)
+            dqs = d.qvel[self.vadr]
+            tau = c.tau + c.kp * (c.q - d.qpos[self.qadr]) + c.kd * (c.dq - dqs)
+            if self.bemf_scale is not None:
+                sgn = np.sign(tau)
+                v_dir = dqs * sgn
+                w_eff = self.bemf_scale * self.w_max
+                cap = np.where(
+                    v_dir > 0.0, self.effort * np.clip(1.0 - v_dir / w_eff, 0.0, 1.0), self.effort
+                )
+                tau = np.clip(tau, -cap, cap)
+            else:
+                tau = np.clip(tau, -self.effort, self.effort)
+            d.ctrl[self.act] = tau
+            self.last_tau = tau.copy()
 
     def _pin(self) -> None:
         d = self.data

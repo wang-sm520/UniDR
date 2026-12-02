@@ -386,10 +386,20 @@ def main(argv: list[str] | None = None) -> int:
     info = ctrl.summary_info()
     print(f"[g1-live] Policies ready: {json.dumps(info, ensure_ascii=False)}", flush=True)
 
+    requires_torso_imu = (
+        info["flip"].get("imu_frame") == "torso" or info["dance"].get("imu_frame") == "torso"
+    )
+    use_torso_imu = bool(args.use_torso_imu or requires_torso_imu)
+    if requires_torso_imu and not args.use_torso_imu:
+        print(
+            "[g1-live] Auto-enabling rt/secondary_imu (policy manifest requires imu_frame='torso').",
+            flush=True,
+        )
+
     print(f"[g1-live] Initializing Unitree DDS (domain={domain}, interface={interface})...", flush=True)
     init_dds(domain, interface)
 
-    io = FastG1LowLevel(publish=False, use_torso_imu=args.use_torso_imu)
+    io = FastG1LowLevel(publish=False, use_torso_imu=use_torso_imu)
     udp = UdpTelemetrySender(args.telemetry_host)
     clock = PeriodicClock(ctrl.ctrl.config.tick_dt)
     stop = threading.Event()
@@ -431,7 +441,11 @@ def main(argv: list[str] | None = None) -> int:
             "mode": "live" if args.live else ("sim" if args.sim else "dry-run"),
             "interface": interface,
             "domain": domain,
-            "imu_source": "torso_ik" if args.use_torso_imu else "pelvis",
+            "imu_source": (
+                "torso_direct"
+                if requires_torso_imu
+                else ("torso_ik" if use_torso_imu else "pelvis")
+            ),
             "startup_imu_alignment_deg": round(startup_imu_align_deg, 3) if startup_imu_align_deg is not None else None,
             "telemetry_host": args.telemetry_host,
             "udp_telemetry_packets": udp.sent_packets,
@@ -525,13 +539,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[g1-live] WARNING: local log save failed ({type(exc).__name__}: {exc})", flush=True)
 
     try:
-        wait_label = "rt/lowstate + rt/secondary_imu" if args.use_torso_imu else "rt/lowstate"
+        wait_label = "rt/lowstate + rt/secondary_imu" if use_torso_imu else "rt/lowstate"
         print(f"[g1-live] Waiting for {wait_label}...", flush=True)
         io.wait_for_state(timeout=8.0)
         startup_imu_align_deg = io.imu_alignment_deg()
         sec_info = (
             f", secondary_imu_count={io.secondary_imu_count}, imu_gravity_diff={startup_imu_align_deg:.2f}deg"
-            if args.use_torso_imu and startup_imu_align_deg is not None
+            if use_torso_imu and startup_imu_align_deg is not None
             else ""
         )
         print(
@@ -539,9 +553,9 @@ def main(argv: list[str] | None = None) -> int:
             f"(state_count={io.state_count}{sec_info}, clock={'timerfd' if clock.using_timerfd else 'monotonic'})",
             flush=True,
         )
-        if args.use_torso_imu and startup_imu_align_deg is not None and startup_imu_align_deg > 10.0:
+        if use_torso_imu and startup_imu_align_deg is not None and startup_imu_align_deg > 10.0:
             raise SystemExit(
-                f"Refusing --use-torso-imu: torso->pelvis gravity mismatch {startup_imu_align_deg:.2f} deg > 10.0 deg! "
+                f"Refusing torso IMU mode: torso->pelvis gravity mismatch {startup_imu_align_deg:.2f} deg > 10.0 deg! "
                 "Check waist encoders and IMU orientation before enabling motors."
             )
         if io.mode_machine != G1_29DOF_MODE_MACHINE:
@@ -553,7 +567,11 @@ def main(argv: list[str] | None = None) -> int:
             b"H",
             {
                 "mode": "live" if args.live else ("sim" if args.sim else "dry-run"),
-                "imu_source": "torso_ik" if args.use_torso_imu else "pelvis",
+                "imu_source": (
+                    "torso_direct"
+                    if requires_torso_imu
+                    else ("torso_ik" if use_torso_imu else "pelvis")
+                ),
                 "startup_imu_alignment_deg": round(startup_imu_align_deg, 3) if startup_imu_align_deg is not None else None,
                 "flip_name": args.flip,
                 "policy_info": info,
@@ -575,8 +593,8 @@ def main(argv: list[str] | None = None) -> int:
             dance_keys_str = "+".join(layout["dance"])
             flip_keys_str = "+".join(layout["flip"])
             imu_label = (
-                f"torso_ik (rt/secondary_imu ±2000 deg/s -> pelvis, align={startup_imu_align_deg:.2f}deg)"
-                if args.use_torso_imu and startup_imu_align_deg is not None
+                f"{'torso_direct' if requires_torso_imu else 'torso_ik'} (rt/secondary_imu ±2000 deg/s, align={startup_imu_align_deg:.2f}deg)"
+                if use_torso_imu and startup_imu_align_deg is not None
                 else "pelvis (rt/lowstate ±500 deg/s)"
             )
             telemetry_label = f"udp://{udp.addr[0]}:{udp.addr[1]} (real-time, zero-disk)" if udp.addr else "local disk only"
@@ -717,7 +735,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     p_raw_q = np.full(4, np.nan, dtype=np.float64)
                     p_raw_g = np.full(3, np.nan, dtype=np.float64)
-                if args.use_torso_imu:
+                if use_torso_imu:
                     snap = io.latest_secondary_imu_snapshot()
                     if snap is not None:
                         p_raw_g, t_raw_g, t_raw_q = snap
