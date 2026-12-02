@@ -40,6 +40,14 @@ MOTION_PINS = {
         "b530b9f4301d2499d619cdb22efd37cd26aa2aacef4b866c16a45f510ff83355",
     ),
 }
+EXTRA_MOTION_PINS: dict[str, tuple[tuple[str, str], ...]] = {
+    "G1FlipTracking": (
+        (
+            "motions/g1/flip_360_001__A304_nocollide.npz",
+            "997ce3d639919da3d42b8d1807b21d227b561e742a793331df35e3ab63a31880",
+        ),
+    ),
+}
 
 
 def _package_root(name: str) -> Path:
@@ -155,11 +163,11 @@ def build_manifest(cfg: DictConfig, root: Path, snapshots: list[dict]) -> dict[s
     motion_key = str(
         (asset_root / str(cfg.env.commands.motion.params.motion_file)).relative_to(root)
     )
-    motion_path, motion_hash = MOTION_PINS[str(cfg.training.task_name)]
-    if (
-        str(cfg.env.commands.motion.params.motion_file) != motion_path
-        or hashes.get(motion_key) != motion_hash
-    ):
+    allowed_pins = (MOTION_PINS[str(cfg.training.task_name)],) + EXTRA_MOTION_PINS.get(
+        str(cfg.training.task_name), ()
+    )
+    motion_file = str(cfg.env.commands.motion.params.motion_file)
+    if (motion_file, hashes.get(motion_key)) not in allowed_pins:
         raise ValueError("the task's pinned reference motion is required")
     if (
         hashes.get("src/unilab/assets/robots/g1/g1.xml")

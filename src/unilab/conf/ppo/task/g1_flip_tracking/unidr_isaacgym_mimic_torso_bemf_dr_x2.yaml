@@ -8,3 +8,7 @@ training:
 
 env:
   isaacgym_device_id: 0
+  # Preview 4 GPU tensor pipeline corrupts articulation dynamics after runtime
+  # set_actor_rigid_body_properties (body_mass). Keep GPU PhysX with CPU tensors.
+  isaacgym_use_gpu_physx: true
+  isaacgym_use_gpu_pipeline: false

@@ -25,6 +25,8 @@ class NativeView:
         self.material = np.full((3, 3, 3), 0.6, dtype=np.float32)
         self.material[..., 2] = 0.2
         self.velocity = np.arange(18, dtype=np.float32).reshape(3, 6)
+        self.stiffness = np.array([[40, 20], [40, 20], [40, 20]], dtype=np.float32)
+        self.damping = np.array([[4, 2], [4, 2], [4, 2]], dtype=np.float32)
 
     def get_masses(self):
         return torch.from_numpy(self.mass.copy())
@@ -37,6 +39,12 @@ class NativeView:
 
     def get_material_properties(self):
         return torch.from_numpy(self.material.copy())
+
+    def get_dof_stiffnesses(self):
+        return torch.from_numpy(self.stiffness.copy())
+
+    def get_dof_dampings(self):
+        return torch.from_numpy(self.damping.copy())
 
     def get_root_velocities(self):
         return torch.from_numpy(self.velocity.copy())
@@ -71,11 +79,24 @@ class NativeBodyView:
 def context():
     view = NativeView()
     body_view = NativeBodyView(view)
+
+    def write_kp(values, env_ids):
+        view.stiffness[env_ids.cpu().numpy()] = values.cpu().numpy()
+
+    def write_kd(values, env_ids):
+        view.damping[env_ids.cpu().numpy()] = values.cpu().numpy()
+
     ctx = SimpleNamespace(
-        robot=SimpleNamespace(root_physx_view=view),
+        robot=SimpleNamespace(
+            root_physx_view=view,
+            write_joint_stiffness_to_sim=write_kp,
+            write_joint_damping_to_sim=write_kd,
+        ),
         num_envs=3,
         torch=torch,
+        device="cpu",
         native_body_for_contract=np.array([1, 0]),
+        native_joint_for_contract=np.array([1, 0]),
         contract_body_names=["root", "foot"],
         native_body_names=["foot", "root"],
         dr_body_view=body_view,

@@ -63,7 +63,7 @@ class ActorRandomization:
         self._torch = torch_mod
         self.num_dof = int(pd_stiffness.shape[1]) if pd_stiffness is not None else 0
         self._shape_write_count = 0
-        self.supported = {"body_mass"}
+        self.supported = set()
         if pd_stiffness is not None and pd_damping is not None and torch_mod is not None:
             self.supported.update({"kp", "kd"})
         self.rejections = {
@@ -73,16 +73,22 @@ class ActorRandomization:
             )
         }
         if use_gpu_pipeline:
+            self.rejections["body_mass"] = (
+                "IsaacGym Preview 4 runtime body_mass updates corrupt articulation dynamics "
+                "with the GPU tensor pipeline; set isaacgym_use_gpu_pipeline=False "
+                "(GPU PhysX with CPU tensors remains supported)"
+            )
             self.rejections["body_ipos"] = (
                 "IsaacGym Preview 4 does not support changing center-of-mass with the GPU pipeline"
             )
         elif use_gpu_physx:
+            self.supported.add("body_mass")
             self.rejections["body_ipos"] = (
                 "IsaacGym Preview 4 runtime COM updates require CPU PhysX; "
                 "GPU PhysX changes articulation joint geometry even with CPU tensors"
             )
         else:
-            self.supported.add("body_ipos")
+            self.supported.update({"body_mass", "body_ipos"})
         self.dr_geoms = dr_geoms
         body_ids = {name: index for index, name in enumerate(body_names)}
         self._geom_body_ids = np.asarray([body_ids[geom["body"]] for geom in dr_geoms])

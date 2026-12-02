@@ -61,7 +61,7 @@ def _randomization(*, gpu=True, physx=None):
 
 
 def test_selected_mass_is_absolute_native_readback_without_inertia_change():
-    gym, owner = _randomization()
+    gym, owner = _randomization(gpu=False, physx=True)
     before = owner.read()
     inertia = [[body.inertia.copy() for body in row] for row in gym.properties]
     values = np.array([[9.0, 10.0], [11.0, 12.0]])
@@ -80,18 +80,20 @@ def test_selected_mass_is_absolute_native_readback_without_inertia_change():
     assert owner.read()["body_mass"][1, 0] == 77.0
 
 
-def test_gpu_com_and_unmapped_friction_fail_before_any_write():
-    gym, owner = _randomization()
+def test_gpu_pipeline_rejects_body_mass_com_and_unmapped_friction_before_any_write():
+    gym, owner = _randomization(gpu=True, physx=True)
     for name, shape, message in (
+        ("body_mass", (1, 2), "GPU tensor pipeline"),
         ("body_ipos", (1, 2, 3), "GPU pipeline"),
         ("geom_friction", (1, 1, 3), "verified importer mapping"),
     ):
         with pytest.raises(NotImplementedError, match=message):
-            owner.apply(np.array([0]), {"body_mass": [[9, 10]], name: np.ones(shape)})
+            owner.apply(np.array([0]), {name: np.ones(shape)})
     assert gym.writes == []
     metadata = owner.metadata()
-    assert metadata["supported_reset_terms"] == ["body_mass"]
+    assert metadata["supported_reset_terms"] == []
     assert "geom_friction" not in metadata["defaults"]
+    assert "body_mass" in metadata["unsupported_reasons"]
     assert metadata["geom_body_ids"] == [1]
 
 
@@ -110,8 +112,9 @@ def test_cpu_com_updates_only_selected_actor_and_uses_real_getter():
         owner.apply(np.array([1]), {"body_ipos": desired + 1})
 
 
-def test_cpu_tensors_with_gpu_physx_reject_com_before_any_native_write():
+def test_cpu_tensors_with_gpu_physx_support_mass_and_reject_com_before_any_native_write():
     gym, owner = _randomization(gpu=False, physx=True)
+    assert owner.supported == {"body_mass"}
     assert "body_ipos" not in owner.supported
     with pytest.raises(NotImplementedError, match="require CPU PhysX"):
         owner.apply(
@@ -126,7 +129,7 @@ def test_cpu_tensors_with_gpu_physx_reject_com_before_any_native_write():
     [([0, 0], [[1, 2], [3, 4]]), ([3], [[1, 2]]), ([0], [[-1, 2]]), ([0], [[np.nan, 2]])],
 )
 def test_invalid_properties_do_not_reach_native_setter(ids, values):
-    gym, owner = _randomization()
+    gym, owner = _randomization(gpu=False, physx=True)
     with pytest.raises(ValueError):
         owner.apply(np.asarray(ids), {"body_mass": values})
     assert gym.writes == []

@@ -1,0 +1,37 @@
+# @package _global_
+# v2 Exp2: v2 Exp1 (collision-free motion + torso IMU + action reg) + pure-reward velocity & BEMF penalties.
+# No physical actuator clipping; safe zone = 0 penalty, braking = 0 penalty.
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_x2
+  - _self_
+
+reward:
+  actuator_bemf_excess_l2:
+    func: unilab.envs.mdp.actuator_bemf_excess_l2
+    weight: -1.5
+    params:
+      action_name: joint_pos
+      effort_margin: 0.90
+      velocity_margin: 0.85
+      effort_limits:
+        ".*_(hip_pitch|hip_yaw)_joint": 88.0
+        ".*_(hip_roll|knee)_joint": 139.0
+        ".*_ankle_(pitch|roll)_joint": 50.0
+        "waist_yaw_joint": 88.0
+        "waist_(roll|pitch)_joint": 50.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 25.0
+        ".*_wrist_(pitch|yaw)_joint": 5.0
+      velocity_limits: &g1_vel_limits
+        ".*_(hip_pitch|hip_yaw)_joint": 32.0
+        ".*_(hip_roll|knee)_joint": 20.0
+        ".*_ankle_(pitch|roll)_joint": 37.0
+        "waist_yaw_joint": 32.0
+        "waist_(roll|pitch)_joint": 37.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 37.0
+        ".*_wrist_(pitch|yaw)_joint": 22.0
+  joint_vel_limits_l2:
+    func: unilab.envs.mdp.joint_vel_limits_l2
+    weight: -2.0
+    params:
+      margin: 0.85
+      velocity_limits: *g1_vel_limits
