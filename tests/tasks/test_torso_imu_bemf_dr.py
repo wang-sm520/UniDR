@@ -353,6 +353,9 @@ def test_pad2s4s_adp_and_nltau_configs_compose(task_name, is_unidr, has_nltau):
             sources, snapshots = build_sources(cfg, REPO_ROOT)
             assert [s["source"] for s in snapshots] == ["isaacsim", "isaacgym", "genesis", "motrix"]
             assert len(sources) == 4
+            ig_snap = next(s for s in snapshots if s["source"] == "isaacgym")
+            assert ig_snap["env"]["isaacgym_use_gpu_physx"] is True
+            assert ig_snap["env"]["isaacgym_use_gpu_pipeline"] is False
 
 
 @pytest.mark.parametrize(
