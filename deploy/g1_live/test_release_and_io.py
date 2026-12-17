@@ -173,10 +173,33 @@ def test_torso_imu_to_pelvis_ik_and_fail_closed():
     st = decode_robot_state(FakeMsg(), 5.0, secondary_imu_msg=sec_msg)
     assert gravity_angle_diff_deg(st.pelvis_quat, pq_true) < 1e-6
     assert gravity_angle_diff_deg(st.torso_quat, tq_true) < 1e-6
+    assert st.torso_gyro is not None and abs(float(st.torso_gyro[1]) - (-11.5)) < 1e-9
     assert abs(st.gyro[1]) > 10.0  # unsaturated!
+
+
+def test_resolve_site_bundles_v2_and_legacy():
+    from live_runner import resolve_site_bundles
+
+    site = Path("/home/unitree/unidr-deploy/site-20261130")
+    for alias in (
+        "v2-exp3-unidr",
+        "v2-exp3-isaacsim",
+        "v2-exp2-unidr",
+        "v2-exp2-isaacsim",
+        "v2-exp1-unidr",
+        "v2-exp1-isaacsim",
+    ):
+        walk, dance, flip = resolve_site_bundles(site, None, None, None, alias)
+        assert walk == site / "g1-field-20261130" / "loco-v0"
+        assert dance == site / "dance-154" / "bundle"
+        assert flip == site / "flip-v2" / f"{alias}-9999"
+
+    _, _, legacy = resolve_site_bundles(site, None, None, None, "four-c5-s1")
+    assert legacy == site / "g1-field-20261130" / "policies" / "four-c5-s1"
 
 
 if __name__ == "__main__":
     test_decode_remote_and_state()
     test_torso_imu_to_pelvis_ik_and_fail_closed()
+    test_resolve_site_bundles_v2_and_legacy()
     test_release_motion_mode_retries()

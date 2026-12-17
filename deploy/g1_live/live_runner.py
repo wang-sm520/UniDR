@@ -248,6 +248,12 @@ def resolve_site_bundles(
         walk = walk_arg or (kit / "loco-v0")
         dance = dance_arg or (site / "dance-154" / "bundle")
         flip_map = {
+            "v2-exp3-unidr": site / "flip-v2" / "v2-exp3-unidr-9999",
+            "v2-exp3-isaacsim": site / "flip-v2" / "v2-exp3-isaacsim-9999",
+            "v2-exp2-unidr": site / "flip-v2" / "v2-exp2-unidr-9999",
+            "v2-exp2-isaacsim": site / "flip-v2" / "v2-exp2-isaacsim-9999",
+            "v2-exp1-unidr": site / "flip-v2" / "v2-exp1-unidr-9999",
+            "v2-exp1-isaacsim": site / "flip-v2" / "v2-exp1-isaacsim-9999",
             "isaacsim-c5-s2": site / "finals" / "D-isaacsim-c5-s2" / "bundle",
             "isaacsim-c5-s1": site / "finals" / "D-isaacsim-c5-s1" / "bundle",
             "four-c5-s1": kit / "policies" / "four-c5-s1",
@@ -321,8 +327,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--flip-bundle", type=Path, default=None)
     p.add_argument(
         "--flip",
-        default="isaacsim-c5-s2",
-        help="Named flip policy on --site (isaacsim-c5-s2|isaacsim-c5-s1|four-c5-s1|isaacgym-c5-s3|genesis-d-s2|motrix-d-s3)",
+        default="v2-exp3-unidr",
+        help=(
+            "Named flip policy on --site "
+            "(v2-exp3-unidr|v2-exp3-isaacsim|v2-exp2-unidr|v2-exp2-isaacsim|"
+            "v2-exp1-unidr|v2-exp1-isaacsim|isaacsim-c5-s2|isaacsim-c5-s1|"
+            "four-c5-s1|isaacgym-c5-s3|genesis-d-s2|motrix-d-s3)"
+        ),
     )
     p.add_argument("--domain", type=int, default=None, help="DDS domain (default: 0 live/dry-run, 1 sim)")
     p.add_argument("--interface", default=None, help="NIC name (default: eth0 live/dry-run, lo sim)")

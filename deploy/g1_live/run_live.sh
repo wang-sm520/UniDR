@@ -10,4 +10,4 @@ export LD_LIBRARY_PATH="$kit/nx/dds/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PYTHONPATH="$here:$kit/deploy:$kit/vendor/unitree_sdk2_python:$kit/nx/dds/python"
 exec "$kit/nx/uv" run --no-project --python "$kit/.local/venv/bin/python" \
   python "$here/live_runner.py" --live --site "$site" --layout "$here/handset.json" \
-  --telemetry-host 192.168.110.59:55123 "$@"
+  --telemetry-host "${G1_TELEMETRY_HOST:-192.168.110.37:55123}" "$@"
