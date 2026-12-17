@@ -46,6 +46,10 @@ EXTRA_MOTION_PINS: dict[str, tuple[tuple[str, str], ...]] = {
             "motions/g1/flip_360_001__A304_nocollide.npz",
             "997ce3d639919da3d42b8d1807b21d227b561e742a793331df35e3ab63a31880",
         ),
+        (
+            "motions/g1/flip_360_001__A304_nocollide_pad2s4s.npz",
+            "d27079a91d59004dddac9e1d5fd863450ab21abbc259e6f1e238d614d44fb0f7",
+        ),
     ),
 }
 

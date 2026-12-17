@@ -29,7 +29,7 @@ from unilab.managers.manager_base import ManagerTermBaseCfg
 from unilab.managers.scene_entity_config import SceneEntityCfg
 from unilab.training.motion_export import export_motion_policy
 from unilab.training.run import algo_config_dict
-from unilab.training.synchronous import build_sources
+from unilab.training.synchronous import build_manifest, build_sources
 from unilab.utils.rotation import np_quat_apply_inverse
 from unilab.utils.sim2sim import extract_contract_snapshot
 
@@ -353,6 +353,26 @@ def test_pad2s4s_adp_and_nltau_configs_compose(task_name, is_unidr, has_nltau):
             sources, snapshots = build_sources(cfg, REPO_ROOT)
             assert [s["source"] for s in snapshots] == ["isaacsim", "isaacgym", "genesis", "motrix"]
             assert len(sources) == 4
+
+
+@pytest.mark.parametrize(
+    "task_name",
+    [
+        "g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_x2",
+        "g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_nltau_x2",
+    ],
+)
+def test_build_manifest_accepts_pad2s4s_adp_and_nltau(monkeypatch, task_name):
+    monkeypatch.setattr("unilab.training.synchronous.importlib.metadata.version", lambda _: "test")
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONF_DIR)):
+        cfg = compose("config", overrides=[f"task={task_name}"])
+        _, snapshots = build_sources(cfg, REPO_ROOT)
+        manifest = build_manifest(cfg, REPO_ROOT, snapshots)
+    motion_key = "src/unilab/assets/motions/g1/flip_360_001__A304_nocollide_pad2s4s.npz"
+    assert (
+        manifest["assets"][motion_key]
+        == "d27079a91d59004dddac9e1d5fd863450ab21abbc259e6f1e238d614d44fb0f7"
+    )
 
 
 @pytest.mark.parametrize(
