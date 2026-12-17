@@ -1,0 +1,16 @@
+# @package _global_
+# v3 Group A base: v2 Exp1 (Torso-IMU 839-D + action reg) + nocollide pad2s4s (10.0s) + adaptive sampling.
+# Designed for from-scratch 10,000-iter training (save_interval=500).
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_x2
+  - _self_
+
+algo:
+  max_iterations: 10000
+  save_interval: 500
+
+env:
+  commands:
+    motion:
+      params:
+        sampling_mode: adaptive

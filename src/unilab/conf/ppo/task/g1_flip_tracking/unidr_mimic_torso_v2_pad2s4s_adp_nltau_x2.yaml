@@ -1,0 +1,62 @@
+# @package _global_
+# v3 Group B base: Group A (Torso-IMU + pad2s4s + adaptive sampling)
+# + calibrated real-G1 nonlinear two-region torque-envelope & cutoff velocity rewards.
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_x2
+  - _self_
+
+reward:
+  actuator_torque_envelope_l2:
+    func: unilab.envs.mdp.actuator_torque_envelope_l2
+    weight: -0.8
+    params:
+      action_name: joint_pos
+      effort_limits:
+        ".*_(hip_pitch|hip_yaw)_joint": 88.0
+        ".*_(hip_roll|knee)_joint": 139.0
+        ".*_ankle_(pitch|roll)_joint": 50.0
+        "waist_yaw_joint": 88.0
+        "waist_(roll|pitch)_joint": 50.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 25.0
+        ".*_wrist_(pitch|yaw)_joint": 5.0
+      peak_effort_limits:
+        ".*_hip_pitch_joint": 88.0
+        ".*_hip_yaw_joint": 84.0
+        ".*_(hip_roll|knee)_joint": 132.0
+        ".*_ankle_pitch_joint": 54.0
+        ".*_ankle_roll_joint": 50.0
+        "waist_yaw_joint": 84.0
+        "waist_(roll|pitch)_joint": 48.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 24.0
+        ".*_wrist_(pitch|yaw)_joint": 4.8
+      corner_velocity_limits:
+        ".*_hip_pitch_joint": 10.0
+        ".*_hip_yaw_joint": 11.0
+        ".*_(hip_roll|knee)_joint": 7.0
+        ".*_ankle_(pitch|roll)_joint": 10.5
+        "waist_yaw_joint": 11.0
+        "waist_(roll|pitch)_joint": 12.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 13.0
+        ".*_wrist_(pitch|yaw)_joint": 8.0
+      cutoff_velocity_limits: &g1_real_cutoff_vel_limits
+        ".*_hip_pitch_joint": 28.0
+        ".*_hip_yaw_joint": 29.5
+        ".*_(hip_roll|knee)_joint": 19.5
+        ".*_ankle_pitch_joint": 24.5
+        ".*_ankle_roll_joint": 25.0
+        "waist_yaw_joint": 29.5
+        "waist_(roll|pitch)_joint": 33.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 34.0
+        ".*_wrist_(pitch|yaw)_joint": 20.0
+      rolloff_power:
+        ".*_ankle_(pitch|roll)_joint": 1.5
+        ".*_(hip_pitch|hip_roll|hip_yaw|knee)_joint": 1.0
+        "waist_(yaw|roll|pitch)_joint": 1.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_(roll|pitch|yaw))_joint": 1.0
+      braking_effort_scale: null
+  joint_vel_limits_l2:
+    func: unilab.envs.mdp.joint_vel_limits_l2
+    weight: -0.5
+    params:
+      margin: 0.90
+      velocity_limits: *g1_real_cutoff_vel_limits

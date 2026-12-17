@@ -335,6 +335,25 @@ class ReferenceMotion:
             None if self.anchor_pos is None else rep(self.anchor_pos),
         )
 
+    def stand_hold(self, frame: int, seconds: float) -> ReferenceMotion:
+        """Build a pure-standing clip by holding ``frame`` with zero joint velocity."""
+        k = self.frame(frame)
+        n = int(round(seconds * self.fps)) + 1
+        if n < 2:
+            raise ValueError("stand_hold must cover at least two frames")
+        rep = lambda a: np.repeat(a[k : k + 1], n, axis=0).copy()  # noqa: E731
+        vel = np.zeros((n, NUM_JOINTS), dtype=np.float64)
+        return ReferenceMotion(
+            self.fps,
+            rep(self.joint_pos),
+            vel,
+            rep(self.pelvis_quat),
+            rep(self.anchor_quat),
+            self.anchor_body_index,
+            None if self.pelvis_pos is None else rep(self.pelvis_pos),
+            None if self.anchor_pos is None else rep(self.anchor_pos),
+        )
+
     def with_hold(self, hold_seconds: float) -> ReferenceMotion:
         """Append the last frame with zero velocity (the policy keeps tracking the end pose)."""
         hold = int(round(hold_seconds * self.fps))

@@ -20,7 +20,11 @@ from uni_rl.algos.rsl_rl import normalize_ppo_train_cfg
 from unilab.base.config_adapter import BackendAdapter
 from unilab.base.env_factory import registry_env_factory
 from unilab.envs.mdp.observations import projected_gravity
-from unilab.envs.mdp.rewards import actuator_bemf_excess_l2, joint_vel_limits_l2
+from unilab.envs.mdp.rewards import (
+    actuator_bemf_excess_l2,
+    actuator_torque_envelope_l2,
+    joint_vel_limits_l2,
+)
 from unilab.managers.manager_base import ManagerTermBaseCfg
 from unilab.managers.scene_entity_config import SceneEntityCfg
 from unilab.training.motion_export import export_motion_policy
@@ -136,6 +140,93 @@ def test_joint_vel_limits_l2_hinge_behavior():
     np.testing.assert_allclose(val, [0.0, 0.01, 0.045], rtol=1e-5, atol=1e-6)
 
 
+def test_actuator_torque_envelope_l2_plateau_rolloff_cutoff_and_braking():
+    kp = np.array([100.0, 30.0])
+    kd = np.array([5.0, 2.0])
+    q = np.zeros((5, 2))
+    dq = np.array(
+        [
+            [6.0, 10.0],    # Env 0: inside flat plateaus (knee <= 7.0 -> 132 Nm; ankle <= 10.5 -> 54 Nm) -> 0
+            [-15.0, -18.0], # Env 1: strong braking (tau_pd > 0 while dq < 0) -> 0 when braking_effort_scale=None
+            [12.0, 0.0],    # Env 2: knee motoring rolloff (p=1.0): x=(12-7)/(19.5-7)=0.4 -> tau_env=132*0.6=79.2
+            [0.0, 17.5],    # Env 3: ankle motoring rolloff (p=1.5): x=(17.5-10.5)/(24.5-10.5)=0.5 -> tau_env=54*(1-0.5^1.5)
+            [20.0, 25.0],   # Env 4: above cutoff (>= 19.5 knee, >= 24.5 ankle) -> tau_env = 0
+        ]
+    )
+    q_target = np.array(
+        [
+            [1.60, 2.40],   # knee: 160-30=130 <= 132; ankle: 72-20=52 <= 54 -> both 0!
+            [2.00, 3.00],   # braking: tau_pd = (+275, +126) opposite dq -> 0 without braking scale
+            [2.00, 0.0],    # knee: tau_pd = 200 - 60 = 140 > 79.2 -> excess = 60.8
+            [0.0, 3.50],    # ankle: tau_pd = 105 - 35 = 70 > tau_env
+            [2.00, 3.00],   # knee: 200 - 100 = 100; ankle: 90 - 50 = 40
+        ]
+    )
+    base_params = {
+        "action_name": "joint_pos",
+        "effort_limits": {".*_knee_joint": 139.0, ".*_ankle_pitch_joint": 50.0},
+        "peak_effort_limits": {".*_knee_joint": 132.0, ".*_ankle_pitch_joint": 54.0},
+        "corner_velocity_limits": {".*_knee_joint": 7.0, ".*_ankle_pitch_joint": 10.5},
+        "cutoff_velocity_limits": {".*_knee_joint": 19.5, ".*_ankle_pitch_joint": 24.5},
+        "rolloff_power": {".*_knee_joint": 1.0, ".*_ankle_pitch_joint": 1.5},
+        "braking_effort_scale": None,
+        "asset_cfg": SceneEntityCfg("robot", joint_ids=slice(None)),
+    }
+    env = _make_stub_env(q, dq, q_target, kp, kd)
+    term = actuator_torque_envelope_l2(
+        ManagerTermBaseCfg(func=actuator_torque_envelope_l2, params=base_params),
+        env,
+    )
+    val = term(env)
+    assert val.dtype == np.float32
+    assert val[0] == 0.0
+    assert val[1] == 0.0
+    tau_env_knee = 132.0 * (1.0 - (12.0 - 7.0) / (19.5 - 7.0))
+    tau_env_ank = 54.0 * (1.0 - ((17.5 - 10.5) / (24.5 - 10.5)) ** 1.5)
+    np.testing.assert_allclose(val[2], ((140.0 - tau_env_knee) / 139.0) ** 2, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(val[3], ((70.0 - tau_env_ank) / 50.0) ** 2, rtol=1e-5, atol=1e-6)
+    expected_4 = (100.0 / 139.0) ** 2 + (40.0 / 50.0) ** 2
+    np.testing.assert_allclose(val[4], expected_4, rtol=1e-5, atol=1e-6)
+
+    # Enabling braking_effort_scale=1.5 penalizes Env 1 braking torque above 1.5 * effort_limits.
+    brk_params = dict(base_params, braking_effort_scale=1.5)
+    brk_term = actuator_torque_envelope_l2(
+        ManagerTermBaseCfg(func=actuator_torque_envelope_l2, params=brk_params),
+        env,
+    )
+    brk_val = brk_term(env)
+    expected_brk_1 = ((275.0 - 1.5 * 139.0) / 139.0) ** 2 + ((126.0 - 1.5 * 50.0) / 50.0) ** 2
+    np.testing.assert_allclose(brk_val[1], expected_brk_1, rtol=1e-5, atol=1e-6)
+
+
+def test_actuator_torque_envelope_l2_validation():
+    q = np.zeros((1, 2))
+    env = _make_stub_env(q, q, q, np.ones(2), np.ones(2))
+    bad_cutoff = {
+        "effort_limits": {".*_knee_joint": 139.0, ".*_ankle_pitch_joint": 50.0},
+        "corner_velocity_limits": {".*_knee_joint": 15.0, ".*_ankle_pitch_joint": 10.5},
+        "cutoff_velocity_limits": {".*_knee_joint": 15.0, ".*_ankle_pitch_joint": 24.5},
+        "asset_cfg": SceneEntityCfg("robot", joint_ids=slice(None)),
+    }
+    with pytest.raises(ValueError, match="cutoff_velocity_limits"):
+        actuator_torque_envelope_l2(
+            ManagerTermBaseCfg(func=actuator_torque_envelope_l2, params=bad_cutoff),
+            env,
+        )
+
+    bad_power = {
+        "effort_limits": {".*_knee_joint": 139.0, ".*_ankle_pitch_joint": 50.0},
+        "cutoff_velocity_limits": {".*_knee_joint": 19.5, ".*_ankle_pitch_joint": 24.5},
+        "rolloff_power": 0.0,
+        "asset_cfg": SceneEntityCfg("robot", joint_ids=slice(None)),
+    }
+    with pytest.raises(ValueError, match="rolloff_power"):
+        actuator_torque_envelope_l2(
+            ManagerTermBaseCfg(func=actuator_torque_envelope_l2, params=bad_power),
+            env,
+        )
+
+
 def test_projected_gravity_on_selected_body_is_yaw_invariant():
     cy, sy = np.cos(np.pi / 4), np.sin(np.pi / 4)
     cp, sp = np.cos(np.pi / 8), np.sin(np.pi / 8)
@@ -224,11 +315,53 @@ def test_hydra_configs_compose_and_validate_sources(task_name, is_unidr, has_bem
 
 
 @pytest.mark.parametrize(
+    "task_name,is_unidr,has_nltau",
+    [
+        ("g1_flip_tracking/isaacsim_mimic_torso_v2_pad2s4s_adp_x2", False, False),
+        ("g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_x2", True, False),
+        ("g1_flip_tracking/unidr_four_gpu_mimic_torso_v2_pad2s4s_adp_x2", True, False),
+        ("g1_flip_tracking/isaacsim_mimic_torso_v2_pad2s4s_adp_nltau_x2", False, True),
+        ("g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_nltau_x2", True, True),
+        ("g1_flip_tracking/unidr_four_gpu_mimic_torso_v2_pad2s4s_adp_nltau_x2", True, True),
+    ],
+)
+def test_pad2s4s_adp_and_nltau_configs_compose(task_name, is_unidr, has_nltau):
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONF_DIR)):
+        cfg = compose("config", overrides=[f"task={task_name}"])
+        assert cfg.training.task_name == "G1FlipTracking"
+        assert int(cfg.algo.max_iterations) == 10000
+        assert int(cfg.algo.save_interval) == 500
+        assert int(cfg.algo.num_envs) == (1024 if is_unidr else 4096)
+
+        motion_params = cfg.env.commands.motion.params
+        assert motion_params.sampling_mode == "adaptive"
+        assert bool(motion_params.truncate_on_clip_end) is True
+        assert str(motion_params.motion_file).endswith("flip_360_001__A304_nocollide_pad2s4s.npz")
+
+        rewards = OmegaConf.to_container(cfg.reward, resolve=True)
+        assert rewards["action_rate_l2"]["weight"] == -0.02
+        assert rewards["action_acc_l2"]["weight"] == -0.002
+        assert "actuator_bemf_excess_l2" not in rewards
+        assert ("actuator_torque_envelope_l2" in rewards) is has_nltau
+        assert ("joint_vel_limits_l2" in rewards) is has_nltau
+        if has_nltau:
+            assert rewards["actuator_torque_envelope_l2"]["weight"] == -0.8
+            assert rewards["joint_vel_limits_l2"]["weight"] == -0.5
+            assert rewards["joint_vel_limits_l2"]["params"]["margin"] == 0.90
+
+        if is_unidr:
+            sources, snapshots = build_sources(cfg, REPO_ROOT)
+            assert [s["source"] for s in snapshots] == ["isaacsim", "isaacgym", "genesis", "motrix"]
+            assert len(sources) == 4
+
+
+@pytest.mark.parametrize(
     "task_name",
     [
         "g1_flip_tracking/unidr_mimic_torso_x2",
         "g1_flip_tracking/unidr_mimic_torso_bemf_x2",
         "g1_flip_tracking/unidr_mimic_torso_bemf_dr_x2",
+        "g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_nltau_x2",
     ],
 )
 def test_mujoco_smoke_export_and_deploy_parity_torso_imu(tmp_path: Path, task_name: str):

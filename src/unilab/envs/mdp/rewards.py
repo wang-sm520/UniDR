@@ -41,22 +41,27 @@ def _nonnegative_threshold(term_name: str, name: str, value: float) -> float:
     return result
 
 
-def _resolve_std_dict(
-    term_name: str, param: str, data: object, joint_names: list[str]
+def _resolve_matching_joint_values(
+    term_name: str,
+    param: str,
+    data: object,
+    joint_names: list[str],
+    *,
+    validator,
 ) -> np.ndarray:
-    """Resolve a ``{regex: std}`` mapping into one positive std per joint name.
+    """Resolve a ``{regex: value}`` mapping into one validated float per joint name.
 
     Mirrors mjlab ``resolve_matching_names_values`` with ``preserve_order=False``:
     full-regex matching, every pattern must match at least one joint, and every
     joint must match exactly one pattern.
     """
     if not isinstance(data, dict) or not data:
-        raise TypeError(f"{term_name} {param} must be a non-empty dict of regex patterns to std")
+        raise TypeError(f"{term_name} {param} must be a non-empty dict of regex patterns to values")
     values: list[float] = []
     matched_patterns: set[str] = set()
     for name in joint_names:
         matches: list[float] = []
-        for pattern, std in data.items():
+        for pattern, raw_val in data.items():
             if not isinstance(pattern, str):
                 raise TypeError(f"{term_name} {param} keys must be regex strings")
             try:
@@ -64,7 +69,7 @@ def _resolve_std_dict(
             except re.error as exc:
                 raise ValueError(f"{term_name} {param} invalid regex {pattern!r}: {exc}") from exc
             if matched:
-                matches.append(_positive_std(f"{term_name} {param}[{pattern!r}]", std))
+                matches.append(validator(f"{term_name} {param}[{pattern!r}]", raw_val))
                 matched_patterns.add(pattern)
         if len(matches) != 1:
             raise ValueError(
@@ -76,6 +81,32 @@ def _resolve_std_dict(
     if unmatched:
         raise ValueError(f"{term_name} {param} patterns matched no joints: {unmatched}")
     return np.asarray(values, dtype=np.float64)
+
+
+def _resolve_std_dict(
+    term_name: str, param: str, data: object, joint_names: list[str]
+) -> np.ndarray:
+    """Resolve a ``{regex: std}`` mapping into one positive std per joint name."""
+    return _resolve_matching_joint_values(
+        term_name, param, data, joint_names, validator=_positive_std
+    )
+
+
+def _resolve_scalar_or_joint_dict(
+    term_name: str,
+    param: str,
+    data: object,
+    joint_names: list[str],
+    *,
+    validator,
+) -> np.ndarray:
+    """Resolve either a broadcast scalar or a ``{regex: value}`` mapping per joint."""
+    if not isinstance(data, bool) and isinstance(data, (int, float, np.number)):
+        val = validator(f"{term_name} {param}", data)
+        return np.full(len(joint_names), val, dtype=np.float64)
+    return _resolve_matching_joint_values(
+        term_name, param, data, joint_names, validator=validator
+    )
 
 
 def _command(env: ManagerBasedRlEnv, command_name: str) -> np.ndarray:
@@ -478,10 +509,141 @@ class actuator_bemf_excess_l2(ManagerTermBase):
         )
 
 
+class actuator_torque_envelope_l2(ManagerTermBase):
+    """Hinge L2 penalty for positive-power PD torque exceeding a two-region nonlinear envelope.
+
+    For each selected joint:
+      ``tau_pd = kp * (q_target - q) - kd * dq``
+      ``x = clip((|dq| - w_c) / (w_0 - w_c), 0, 1)``
+      ``tau_env = tau_peak * clip(1 - x^p, 0, 1)``
+    Penalizes motoring (``tau_pd * dq > 0``) where ``|tau_pd| > tau_env`` (normalized by
+    nominal ``effort_limits``), and optionally braking (``tau_pd * dq <= 0``) above
+    ``braking_effort_scale * effort_limits``. Zero penalty inside the envelope.
+    """
+
+    _allowed_params: ClassVar[frozenset[str]] = frozenset(
+        {
+            "effort_limits",
+            "peak_effort_limits",
+            "corner_velocity_limits",
+            "cutoff_velocity_limits",
+            "rolloff_power",
+            "braking_effort_scale",
+            "action_name",
+            "asset_cfg",
+        }
+    )
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(env)
+        unexpected = set(cfg.params) - self._allowed_params
+        if unexpected:
+            raise TypeError(f"{self.name} received unsupported parameters: {sorted(unexpected)}")
+        asset_cfg = cfg.params.get("asset_cfg", _DEFAULT_ASSET_CFG)
+        if not isinstance(asset_cfg, SceneEntityCfg):
+            raise TypeError(f"{self.name} asset_cfg must be a SceneEntityCfg")
+        action_name = cfg.params.get("action_name", "joint_pos")
+        if not isinstance(action_name, str) or not action_name:
+            raise ValueError(f"{self.name} action_name must be a non-empty string")
+        asset = cast("Entity", env.scene[asset_cfg.name])
+        joint_names = _selected_joint_names(asset, asset_cfg)
+        if tuple(asset.actuator_names) != tuple(asset.joint_names):
+            raise ValueError(
+                f"{self.name} requires matching actuator and joint order on entity '{asset.name}'"
+            )
+        _, default_kp, default_kd = asset.bind_actuator_gain_write(
+            asset_cfg.joint_ids,
+            term_name=self.name,
+        )
+        kp_arr = np.asarray(default_kp, dtype=np.float64)
+        kd_arr = np.asarray(default_kd, dtype=np.float64)
+        if kp_arr.ndim == 2:
+            kp_arr = kp_arr[0]
+        if kd_arr.ndim == 2:
+            kd_arr = kd_arr[0]
+        if kp_arr.shape != (len(joint_names),) or kd_arr.shape != (len(joint_names),):
+            raise ValueError(
+                f"{self.name} nominal gains shape mismatch: kp={kp_arr.shape}, kd={kd_arr.shape}, "
+                f"expected ({len(joint_names)},)"
+            )
+        self._asset_cfg = asset_cfg
+        self._action_name = action_name
+        self._kp = kp_arr
+        self._kd = kd_arr
+        self._effort_limits = _resolve_std_dict(
+            self.name, "effort_limits", cfg.params.get("effort_limits"), joint_names
+        )
+        peak_raw = cfg.params.get("peak_effort_limits")
+        if peak_raw is None:
+            self._peak_effort = self._effort_limits.copy()
+        else:
+            self._peak_effort = _resolve_std_dict(
+                self.name, "peak_effort_limits", peak_raw, joint_names
+            )
+        corner_raw = cfg.params.get("corner_velocity_limits")
+        if corner_raw is None:
+            self._corner_vel = np.zeros(len(joint_names), dtype=np.float64)
+        else:
+            self._corner_vel = _resolve_scalar_or_joint_dict(
+                self.name,
+                "corner_velocity_limits",
+                corner_raw,
+                joint_names,
+                validator=lambda label, v: _nonnegative_threshold(label, "limit", v),
+            )
+        self._cutoff_vel = _resolve_std_dict(
+            self.name, "cutoff_velocity_limits", cfg.params.get("cutoff_velocity_limits"), joint_names
+        )
+        if np.any(self._cutoff_vel <= self._corner_vel):
+            bad = [
+                joint_names[i]
+                for i in np.where(self._cutoff_vel <= self._corner_vel)[0]
+            ]
+            raise ValueError(
+                f"{self.name} cutoff_velocity_limits must be strictly greater than "
+                f"corner_velocity_limits; violated for joints: {bad}"
+            )
+        rolloff_raw = cfg.params.get("rolloff_power", 1.0)
+        if rolloff_raw is None:
+            rolloff_raw = 1.0
+        self._rolloff_power = _resolve_scalar_or_joint_dict(
+            self.name, "rolloff_power", rolloff_raw, joint_names, validator=_positive_std
+        )
+        braking_raw = cfg.params.get("braking_effort_scale")
+        if braking_raw is None:
+            self._braking_effort = None
+        else:
+            braking_scale = _positive_std(f"{self.name} braking_effort_scale", braking_raw)
+            self._braking_effort = braking_scale * self._effort_limits
+
+    def __call__(self, env: ManagerBasedRlEnv, **params: object) -> np.ndarray:
+        del params
+        asset = cast("Entity", env.scene[self._asset_cfg.name])
+        action_term = env.action_manager.get_term(self._action_name)
+        q_target = np.asarray(action_term.target, dtype=np.float64)[:, self._asset_cfg.joint_ids]
+        q = np.asarray(asset.data.joint_pos, dtype=np.float64)[:, self._asset_cfg.joint_ids]
+        dq = np.asarray(asset.data.joint_vel, dtype=np.float64)[:, self._asset_cfg.joint_ids]
+        tau_pd = self._kp * (q_target - q) - self._kd * dq
+        adq = np.abs(dq)
+        x = np.clip((adq - self._corner_vel) / (self._cutoff_vel - self._corner_vel), 0.0, 1.0)
+        tau_env = self._peak_effort * np.clip(1.0 - np.power(x, self._rolloff_power), 0.0, 1.0)
+        motoring = (tau_pd * dq) > 0.0
+        excess = np.where(motoring, np.maximum(np.abs(tau_pd) - tau_env, 0.0), 0.0)
+        if self._braking_effort is not None:
+            braking_excess = np.where(
+                ~motoring, np.maximum(np.abs(tau_pd) - self._braking_effort, 0.0), 0.0
+            )
+            excess = excess + braking_excess
+        return np.sum(np.square(excess / self._effort_limits), axis=1).astype(
+            np.float32, copy=False
+        )
+
+
 __all__ = [
     "action_acc_l2",
     "action_rate_l2",
     "actuator_bemf_excess_l2",
+    "actuator_torque_envelope_l2",
     "body_angular_velocity_penalty",
     "flat_orientation_l2",
     "is_alive",

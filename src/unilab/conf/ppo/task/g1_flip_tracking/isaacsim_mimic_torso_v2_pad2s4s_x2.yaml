@@ -1,0 +1,22 @@
+# @package _global_
+# v2 Exp1 single-source Isaac Sim finetune on 10.0s padded motion
+# (4096 envs, warm-start resume 9999 -> 11000, save every 200 iters).
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_x2
+  - _self_
+
+training:
+  sim_backend: isaacsim
+
+env:
+  isaacsim_device_id: 0
+  isaacsim_worker_timeout_s: 180.0
+  scene:
+    entities:
+      robot:
+        geom_names: null
+
+algo:
+  num_envs: 4096
+  max_iterations: 11000
+  save_interval: 200

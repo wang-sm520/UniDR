@@ -343,6 +343,35 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-tilt", type=float, default=1.0, help="Tilt guard rad for LOCO/DANCE (<=0 disables)")
     p.add_argument("--strict-flip-tilt", action="store_true", help="Do NOT disable tilt guard during flip")
     p.add_argument(
+        "--flip-stand-only",
+        action="store_true",
+        help="Replace flip reference with a pure upright standing clip (holds --flip-stand-frame, keeps tilt guard ON, NO jump)",
+    )
+    p.add_argument(
+        "--flip-stand-seconds",
+        type=float,
+        default=5.0,
+        help="Duration (s) for --flip-stand-only (default 5.0)",
+    )
+    p.add_argument(
+        "--flip-stand-frame",
+        type=int,
+        default=200,
+        help="Reference frame held for --flip-stand-only (default 200 = post-flip upright stand)",
+    )
+    p.add_argument(
+        "--flip-start-frame",
+        type=int,
+        default=0,
+        help="Start frame for flip clip (default 0; e.g. 175 for post-flip stand segment)",
+    )
+    p.add_argument(
+        "--flip-end-frame",
+        type=int,
+        default=None,
+        help="End frame for flip clip before auto-returning to LOCO (default clip end; e.g. 162 for early post-landing LOCO handoff)",
+    )
+    p.add_argument(
         "--use-torso-imu",
         action="store_true",
         help="Reconstruct pelvis quat/gyro from ±2000 deg/s rt/secondary_imu + waist encoders (avoids ±500 deg/s pelvis IMU saturation during backflip)",
@@ -393,6 +422,10 @@ def main(argv: list[str] | None = None) -> int:
         allow_flip_inversion=not args.strict_flip_tilt,
         fixstand_duration=args.fixstand_duration,
         tick_dt=args.tick_dt,
+        flip_start_frame=args.flip_start_frame,
+        flip_end_frame=args.flip_end_frame,
+        flip_stand_only_s=args.flip_stand_seconds if args.flip_stand_only else None,
+        flip_stand_frame=args.flip_stand_frame,
     )
     info = ctrl.summary_info()
     print(f"[g1-live] Policies ready: {json.dumps(info, ensure_ascii=False)}", flush=True)
@@ -445,6 +478,7 @@ def main(argv: list[str] | None = None) -> int:
     last_printed_buttons: frozenset[str] = frozenset()
     obs_seen = 0
     auto_saved_obs = 0
+    auto_saved_confirmed_obs = [0]
     save_threads: list[threading.Thread] = []
 
     def _build_summary() -> dict[str, Any]:
@@ -500,6 +534,7 @@ def main(argv: list[str] | None = None) -> int:
         *,
         suffix: str = "",
         prefix_label: str = "Logs saved",
+        confirm_counter: list[int] | None = None,
     ) -> None:
         try:
             args.log_dir.mkdir(parents=True, exist_ok=True)
@@ -533,7 +568,8 @@ def main(argv: list[str] | None = None) -> int:
                     arrays["torso_imu_gyro"] = np.stack(torso_g_snap[:n_rows])
                     arrays["torso_imu_quat"] = np.stack(torso_q_snap[:n_rows])
                 npz_path = args.log_dir / f"{stem}.npz"
-                with open(npz_path, "wb") as fh:
+                tmp_npz_path = args.log_dir / f".{stem}.npz.tmp"
+                with open(tmp_npz_path, "wb") as fh:
                     np.savez_compressed(
                         fh,
                         meta=json.dumps({"summary": summary_snap, "events": events_snap}),
@@ -541,7 +577,10 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     fh.flush()
                     os.fsync(fh.fileno())
+                os.replace(tmp_npz_path, npz_path)
                 _fsync_dir(args.log_dir)
+                if confirm_counter is not None and n_rows > confirm_counter[0]:
+                    confirm_counter[0] = n_rows
                 print(f"[g1-live] {prefix_label}: {json_path}, {npz_path}", flush=True)
             else:
                 _fsync_dir(args.log_dir)
@@ -609,6 +648,11 @@ def main(argv: list[str] | None = None) -> int:
                 else "pelvis (rt/lowstate ±500 deg/s)"
             )
             telemetry_label = f"udp://{udp.addr[0]}:{udp.addr[1]} (real-time, zero-disk)" if udp.addr else "local disk only"
+            flip_desc = (
+                f"839-D STAND-ONLY ({info['flip']['duration_s']:.2f}s, hold f={info['flip']['stand_frame']}, tilt guard ON, NO jump!)"
+                if info["flip"].get("stand_only")
+                else f"839-D backflip ({info['flip']['duration_s']:.2f}s, f={info['flip']['start_frame']}..{info['flip']['end_frame']}, {'inversion allowed' if info['allow_flip_inversion'] else 'tilt guard ON'})"
+            )
             print(
                 "\n================ G1 LIVE MOTOR CONTROL ================\n"
                 f"  Interface : {interface} (domain {domain})\n"
@@ -619,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"  FIXSTAND  : L2 + up     (or terminal 's') — 3s official upright stand\n"
                 f"  LOCO      : L1 + up     (or terminal 'w') — walk / balance (also aborts dance/flip)\n"
                 f"  DANCE     : {dance_keys_str:<11s} (or terminal 'd') — 154-D dance ({info['dance']['duration_s']:.2f}s)\n"
-                f"  FLIP      : {flip_keys_str:<11s} (or terminal 'f') — 839-D backflip ({info['flip']['duration_s']:.2f}s, inversion allowed)\n"
+                f"  FLIP      : {flip_keys_str:<11s} (or terminal 'f') — {flip_desc}\n"
                 f"  QUIT      : Ctrl-C      (or terminal 'q') — 0.8s damping then exit\n"
                 "=======================================================\n",
                 flush=True,
@@ -782,7 +826,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 obs_seen = cur_obs
 
-            if after_mode == "passive" and not args.no_save_log and (args.live or args.sim) and obs_seen > auto_saved_obs:
+            exited_mimic = before_mode in ("dance", "flip") and after_mode != before_mode
+            if (after_mode == "passive" or exited_mimic) and not args.no_save_log and (args.live or args.sim) and obs_seen > auto_saved_obs:
                 auto_saved_obs = obs_seen
                 summary_snap = _build_summary()
                 rows_snap = {k: list(v) for k, v in ctrl.ctrl.log.rows.items()}
@@ -795,7 +840,11 @@ def main(argv: list[str] | None = None) -> int:
                 t_save = threading.Thread(
                     target=_write_log_files,
                     args=(summary_snap, rows_snap, events_snap, hw_snap, pq_snap, pg_snap, tg_snap, tq_snap),
-                    kwargs={"suffix": "-autosave", "prefix_label": "Auto-saved log (fsynced)"},
+                    kwargs={
+                        "suffix": "-autosave",
+                        "prefix_label": "Auto-saved log (fsynced)",
+                        "confirm_counter": auto_saved_confirmed_obs,
+                    },
                     daemon=True,
                 )
                 t_save.start()
@@ -844,7 +893,9 @@ def main(argv: list[str] | None = None) -> int:
         io.close()
 
         for t_save in save_threads:
-            t_save.join(timeout=3.0)
+            if t_save.is_alive():
+                print("[g1-live] Waiting for background autosave log to finish...", flush=True)
+            t_save.join(timeout=20.0)
 
         summary = _build_summary()
         udp.send_json(b"S", {"summary": summary})
@@ -852,7 +903,7 @@ def main(argv: list[str] | None = None) -> int:
         print("SUMMARY " + json.dumps(summary, ensure_ascii=False), flush=True)
 
         if not args.no_save_log and (args.live or args.sim):
-            if obs_seen > auto_saved_obs or auto_saved_obs == 0:
+            if obs_seen > auto_saved_confirmed_obs[0] or auto_saved_confirmed_obs[0] == 0:
                 _write_log_files(
                     summary,
                     {k: list(v) for k, v in ctrl.ctrl.log.rows.items()},
@@ -864,7 +915,7 @@ def main(argv: list[str] | None = None) -> int:
                     list(mimic_torso_imu_quat),
                 )
             else:
-                # Already auto-saved all mimic frames in PASSIVE; just persist final exit summary JSON.
+                # Already confirmed auto-saved all mimic frames in PASSIVE; just persist final exit summary JSON.
                 _write_log_files(summary, {"time": []}, [], [], [], [], [], [])
 
     return 0

@@ -11,6 +11,7 @@ State machine:
 
 from __future__ import annotations
 
+import dataclasses
 import gc
 import json
 import math
@@ -154,16 +155,47 @@ class G1LiveController:
         center_hold_s: float = 0.5,
         verify_hashes: bool = True,
         manage_gc: bool = True,
+        flip_start_frame: int = 0,
+        flip_end_frame: int | None = None,
+        flip_stand_only_s: float | None = None,
+        flip_stand_frame: int = 200,
     ) -> None:
         self.bindings = ChordBindings(layout or DEFAULT_LAYOUT)
         self.motions: dict[str, tuple[PolicyBundle, OnnxPolicy]] = {}
+        self.flip_stand_only_s = (
+            float(flip_stand_only_s)
+            if flip_stand_only_s is not None and flip_stand_only_s > 0.0
+            else None
+        )
+        self.flip_stand_frame = int(flip_stand_frame)
         for name, path in (("dance", dance_bundle_dir), ("flip", flip_bundle_dir)):
             bundle = load_bundle(path, verify_hashes=verify_hashes)
             if abs(bundle.control_dt - 0.02) > 1e-12:
                 raise ValueError(f"{name} bundle control_dt must be 0.02s, got {bundle.control_dt}")
+            if name == "flip" and self.flip_stand_only_s is not None:
+                bundle = dataclasses.replace(
+                    bundle,
+                    reference=bundle.reference.stand_hold(
+                        self.flip_stand_frame, self.flip_stand_only_s
+                    ),
+                )
             policy = OnnxPolicy(bundle)
             _warmup_motion_policy(bundle, policy)
             self.motions[name] = (bundle, policy)
+
+        flip_n = self.motions["flip"][0].reference.num_frames
+        start_f = 0 if self.flip_stand_only_s is not None else int(flip_start_frame)
+        end_f = (
+            flip_n - 1
+            if (self.flip_stand_only_s is not None or flip_end_frame is None)
+            else int(flip_end_frame)
+        )
+        if not (0 <= start_f < end_f <= flip_n - 1):
+            raise ValueError(
+                f"Invalid flip frame range [{start_f}, {end_f}] for {flip_n}-frame clip"
+            )
+        self.flip_start_frame = start_f
+        self.flip_end_frame = end_f
 
         self.gait = _make_single_thread_locomotion(walk_dir)
         cfg = yaml.safe_load((Path(walk_dir) / "params" / "deploy.yaml").read_text())
@@ -173,7 +205,9 @@ class G1LiveController:
             dtype=np.float64,
         )
 
-        self.allow_flip_inversion = allow_flip_inversion
+        self.allow_flip_inversion = (
+            False if self.flip_stand_only_s is not None else allow_flip_inversion
+        )
         self.base_max_tilt = max_tilt
         self.stick_deadzone = float(stick_deadzone)
         self.stick_smooth_alpha = float(stick_smooth_alpha)
@@ -336,11 +370,14 @@ class G1LiveController:
             ):
                 self.skill = event
                 bundle, policy = self.motions[event]
+                start_f = self.flip_start_frame if event == "flip" else 0
+                end_f = self.flip_end_frame if event == "flip" else (bundle.reference.num_frames - 1)
                 self.ctrl.bundle = bundle
                 self.ctrl.policy = policy
                 self.ctrl.builder = ObservationBuilder(bundle)
-                self.ctrl.start_pose = bundle.reference.joint_pos[0].copy()
-                self.ctrl.end_frame = bundle.reference.num_frames - 1
+                self.ctrl.config.start_frame = start_f
+                self.ctrl.start_pose = bundle.reference.joint_pos[start_f].copy()
+                self.ctrl.end_frame = end_f
                 self.ctrl.request("start")
             else:
                 note = "ignored: enter LOCO and center stick for 0.5s first"
@@ -423,7 +460,11 @@ class G1LiveController:
                 "obs_dim": flip_b.obs_dim,
                 "imu_frame": flip_b.imu_frame,
                 "frames": flip_b.reference.num_frames,
-                "duration_s": flip_b.reference.duration,
+                "start_frame": self.flip_start_frame,
+                "end_frame": self.flip_end_frame,
+                "duration_s": round((self.flip_end_frame - self.flip_start_frame) / flip_b.reference.fps, 3),
+                "stand_only": self.flip_stand_only_s is not None,
+                "stand_frame": self.flip_stand_frame if self.flip_stand_only_s is not None else None,
                 "sha256": flip_b.checkpoint_sha256[:12],
             },
             "allow_flip_inversion": self.allow_flip_inversion,

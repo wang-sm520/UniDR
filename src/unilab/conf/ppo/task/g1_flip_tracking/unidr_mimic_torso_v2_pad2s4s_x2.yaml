@@ -1,0 +1,21 @@
+# @package _global_
+# v2 Exp1 finetune (Plan A): Torso-IMU 839-D + padded 10.0s nocollide motion
+# (+2.0s pre standing, +4.0s post upright standing from f=200) + truncate_on_clip_end=true.
+# All rewards, push_robot DR, and PPO hyperparams remain identical to v2 Exp1.
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_x2
+  - _self_
+
+env:
+  max_episode_seconds: 10.2
+  commands:
+    motion:
+      params:
+        motion_file: motions/g1/flip_360_001__A304_nocollide_pad2s4s.npz
+        truncate_on_clip_end: true
+  terminations:
+    motion_clip_end:
+      func: unilab.tasks.motion_tracking.common.manager_terms.motion_clip_end
+      params:
+        command_name: motion
+      time_out: true

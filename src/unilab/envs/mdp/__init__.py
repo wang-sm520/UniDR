@@ -58,6 +58,9 @@ from unilab.envs.mdp.rewards import action_acc_l2 as action_acc_l2
 from unilab.envs.mdp.rewards import action_rate_l2 as action_rate_l2
 from unilab.envs.mdp.rewards import actuator_bemf_excess_l2 as actuator_bemf_excess_l2
 from unilab.envs.mdp.rewards import (
+    actuator_torque_envelope_l2 as actuator_torque_envelope_l2,
+)
+from unilab.envs.mdp.rewards import (
     body_angular_velocity_penalty as body_angular_velocity_penalty,
 )
 from unilab.envs.mdp.rewards import flat_orientation_l2 as flat_orientation_l2
@@ -96,6 +99,7 @@ __all__ = [
     "action_acc_l2",
     "action_rate_l2",
     "actuator_bemf_excess_l2",
+    "actuator_torque_envelope_l2",
     "apply_body_impulse",
     "base_ang_vel",
     "base_ang_vel_imu_misaligned",
