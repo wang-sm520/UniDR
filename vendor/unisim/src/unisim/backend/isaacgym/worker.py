@@ -136,7 +136,12 @@ class _WorkerContext:
         # is required for both the interactive viewer and headless camera
         # capture. A CPU physics/tensor opt-in may keep a CUDA graphics device;
         # a negative device id disables graphics and fails closed on rendering.
-        self.graphics_device_id = device_id if device_id >= 0 else -1
+        disable_graphics = os.environ.get("UNISIM_ISAACGYM_DISABLE_GRAPHICS", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        self.graphics_device_id = -1 if disable_graphics else (device_id if device_id >= 0 else -1)
         self.sim = self.gym.create_sim(
             device_id, self.graphics_device_id, gymapi.SIM_PHYSX, sim_params
         )
