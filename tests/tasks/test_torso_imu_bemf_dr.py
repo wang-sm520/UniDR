@@ -402,9 +402,9 @@ def test_pad2s4s_adp_nltau_soft_configs_compose(task_name, is_unidr):
         assert ep["cutoff_velocity_limits"][".*_ankle_(pitch|roll)_joint"] == 37.0
         assert ep["cutoff_velocity_limits"][".*_(hip_roll|knee)_joint"] == 20.0
         assert ep["cutoff_velocity_limits"][".*_(hip_pitch|hip_yaw)_joint"] == 32.0
-        assert ep["corner_velocity_limits"][".*_ankle_(pitch|roll)_joint"] == 18.5
-        assert ep["corner_velocity_limits"][".*_(hip_roll|knee)_joint"] == 10.0
-        assert ep["corner_velocity_limits"][".*_(hip_pitch|hip_yaw)_joint"] == 16.0
+        assert ep["corner_velocity_limits"][".*_ankle_(pitch|roll)_joint"] == 29.6
+        assert ep["corner_velocity_limits"][".*_(hip_roll|knee)_joint"] == 16.0
+        assert ep["corner_velocity_limits"][".*_(hip_pitch|hip_yaw)_joint"] == 25.6
 
         if is_unidr:
             sources, snapshots = build_sources(cfg, REPO_ROOT)
