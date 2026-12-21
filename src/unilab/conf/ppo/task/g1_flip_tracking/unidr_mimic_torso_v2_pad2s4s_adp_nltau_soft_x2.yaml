@@ -1,0 +1,48 @@
+# @package _global_
+# v3 Group B-soft base: Group A (Torso-IMU + pad2s4s + adaptive sampling)
+# + ultra-soft nominal-spec nonlinear torque-envelope & velocity guardrail rewards.
+# Uses official G1 nominal effort & cutoff velocity limits, corner = 0.50 * w_0,
+# convex quadratic rolloff (p=2.0), braking unpenalized, margin=1.0, weights=-0.05/-0.05.
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_x2
+  - _self_
+
+reward:
+  actuator_torque_envelope_l2:
+    func: unilab.envs.mdp.actuator_torque_envelope_l2
+    weight: -0.05
+    params:
+      action_name: joint_pos
+      effort_limits: &g1_nominal_effort_limits
+        ".*_(hip_pitch|hip_yaw)_joint": 88.0
+        ".*_(hip_roll|knee)_joint": 139.0
+        ".*_ankle_(pitch|roll)_joint": 50.0
+        "waist_yaw_joint": 88.0
+        "waist_(roll|pitch)_joint": 50.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 25.0
+        ".*_wrist_(pitch|yaw)_joint": 5.0
+      peak_effort_limits: *g1_nominal_effort_limits
+      corner_velocity_limits:
+        ".*_(hip_pitch|hip_yaw)_joint": 16.0
+        ".*_(hip_roll|knee)_joint": 10.0
+        ".*_ankle_(pitch|roll)_joint": 18.5
+        "waist_yaw_joint": 16.0
+        "waist_(roll|pitch)_joint": 18.5
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 18.5
+        ".*_wrist_(pitch|yaw)_joint": 11.0
+      cutoff_velocity_limits: &g1_nominal_vel_limits
+        ".*_(hip_pitch|hip_yaw)_joint": 32.0
+        ".*_(hip_roll|knee)_joint": 20.0
+        ".*_ankle_(pitch|roll)_joint": 37.0
+        "waist_yaw_joint": 32.0
+        "waist_(roll|pitch)_joint": 37.0
+        ".*_(shoulder_(pitch|roll|yaw)|elbow|wrist_roll)_joint": 37.0
+        ".*_wrist_(pitch|yaw)_joint": 22.0
+      rolloff_power: 2.0
+      braking_effort_scale: null
+  joint_vel_limits_l2:
+    func: unilab.envs.mdp.joint_vel_limits_l2
+    weight: -0.05
+    params:
+      margin: 1.0
+      velocity_limits: *g1_nominal_vel_limits
