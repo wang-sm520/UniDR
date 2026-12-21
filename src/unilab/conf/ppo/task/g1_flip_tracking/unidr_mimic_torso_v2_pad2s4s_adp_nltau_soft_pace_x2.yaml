@@ -1,0 +1,10 @@
+# @package _global_
+# Calibrate Group B base: nltau_soft (0.8x nominal w_0, p=2.0, margin=1.0, w=-0.05/-0.05)
+# using PACE-identified symmetric G1 dynamics (g1_pace.xml via scene_flat_pace.xml).
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_nltau_soft_x2
+  - _self_
+
+env:
+  scene:
+    model_file: src/unilab/assets/robots/g1/scene_flat_pace.xml

@@ -1,0 +1,10 @@
+# @package _global_
+# Calibrate Group A base: v3 Group A (Torso-IMU + pad2s4s + adaptive sampling, no torque reward)
+# using PACE-identified symmetric G1 dynamics (g1_pace.xml via scene_flat_pace.xml).
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_x2
+  - _self_
+
+env:
+  scene:
+    model_file: src/unilab/assets/robots/g1/scene_flat_pace.xml

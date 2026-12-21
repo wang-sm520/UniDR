@@ -70,6 +70,7 @@ class _WorkerContext:
         self._pd_stiffness: Any = None
         self._pd_damping: Any = None
         self._pd_effort: Any = None
+        self._passive_damping: Any = None
         self._coulomb_slope: Any = None
         self._coulomb_limit: Any = None
         # Native rendering state (viewer and/or camera sensor).  Both live in
@@ -287,7 +288,9 @@ class _WorkerContext:
         damping_arr = np.zeros(self.num_dof, dtype=np.float32)
         effort_arr = np.zeros(self.num_dof, dtype=np.float32)
         armature_arr = np.zeros(self.num_dof, dtype=np.float32)
+        passive_damping_arr = np.zeros(self.num_dof, dtype=np.float32)
         friction_arr = np.zeros(self.num_dof, dtype=np.float32)
+        passive_damping_raw = payload.get("dof_passive_damping")
         for dof_index, dof_name in enumerate(self.dof_names):
             if dof_name not in index_by_name:
                 raise RuntimeError(
@@ -299,6 +302,8 @@ class _WorkerContext:
             damping_arr[dof_index] = float(payload["dof_damping"][source])
             effort_arr[dof_index] = float(payload["dof_effort"][source])
             armature_arr[dof_index] = float(payload["dof_armature"][source])
+            if passive_damping_raw is not None:
+                passive_damping_arr[dof_index] = float(passive_damping_raw[source])
             friction_arr[dof_index] = float(payload["dof_friction"][source])
             # PhysX 4 multiplies native dof friction by the spatial joint reaction force norm,
             # causing severe load-coupled locking relative to MuJoCo constant frictionloss.
@@ -324,6 +329,9 @@ class _WorkerContext:
             .contiguous()
         )
         self._pd_effort = self.torch.from_numpy(effort_arr).to(self.device).unsqueeze(0)
+        self._passive_damping = (
+            self.torch.from_numpy(passive_damping_arr).to(self.device).unsqueeze(0)
+        )
         self._coulomb_slope = (
             self.torch.from_numpy(armature_arr / float(self.sim_dt))
             .to(self.device)
@@ -505,7 +513,7 @@ class _WorkerContext:
                     self.torch.minimum(-self._coulomb_slope * qd, self._coulomb_limit),
                     -self._coulomb_limit,
                 )
-                torque = torque + coulomb
+                torque = torque + coulomb - self._passive_damping * qd
                 ok = self.gym.set_dof_actuation_force_tensor(
                     self.sim, self.gymtorch.unwrap_tensor(torque.reshape(-1).contiguous())
                 )

@@ -599,6 +599,7 @@ class MjcfSubprocessBackend(SimBackend):
             "dof_damping": damping,
             "dof_effort": effort,
             "dof_armature": [float(value) for value in metadata.joint_armature],
+            "dof_passive_damping": [float(value) for value in metadata.joint_damping],
             "dof_friction": [float(value) for value in metadata.joint_frictionloss],
         }
 

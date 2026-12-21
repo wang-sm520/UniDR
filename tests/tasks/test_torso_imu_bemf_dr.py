@@ -29,7 +29,7 @@ from unilab.managers.manager_base import ManagerTermBaseCfg
 from unilab.managers.scene_entity_config import SceneEntityCfg
 from unilab.training.motion_export import export_motion_policy
 from unilab.training.run import algo_config_dict
-from unilab.training.synchronous import build_manifest, build_sources
+from unilab.training.synchronous import PACE_G1_XML_SHA256, build_manifest, build_sources
 from unilab.utils.rotation import np_quat_apply_inverse
 from unilab.utils.sim2sim import extract_contract_snapshot
 
@@ -437,6 +437,120 @@ def test_build_manifest_accepts_pad2s4s_adp_and_nltau(monkeypatch, task_name):
 
 
 @pytest.mark.parametrize(
+    "task_name,is_unidr,has_nltau_soft",
+    [
+        ("g1_flip_tracking/isaacsim_mimic_torso_v2_pad2s4s_adp_pace_x2", False, False),
+        ("g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_pace_x2", True, False),
+        ("g1_flip_tracking/unidr_four_gpu_mimic_torso_v2_pad2s4s_adp_pace_x2", True, False),
+        ("g1_flip_tracking/isaacsim_mimic_torso_v2_pad2s4s_adp_nltau_soft_pace_x2", False, True),
+        (
+            "g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_nltau_soft_pace_x2",
+            True,
+            True,
+        ),
+        (
+            "g1_flip_tracking/unidr_four_gpu_mimic_torso_v2_pad2s4s_adp_nltau_soft_pace_x2",
+            True,
+            True,
+        ),
+    ],
+)
+def test_pace_calibrate_configs_compose_and_build_manifest(
+    monkeypatch, task_name, is_unidr, has_nltau_soft
+):
+    monkeypatch.setattr("unilab.training.synchronous.importlib.metadata.version", lambda _: "test")
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONF_DIR)):
+        cfg = compose("config", overrides=[f"task={task_name}"])
+        assert cfg.training.task_name == "G1FlipTracking"
+        assert int(cfg.algo.max_iterations) == 10000
+        assert int(cfg.algo.save_interval) == 500
+        assert int(cfg.algo.num_envs) == (1024 if is_unidr else 4096)
+        assert str(cfg.env.scene.model_file) == "src/unilab/assets/robots/g1/scene_flat_pace.xml"
+
+        motion_params = cfg.env.commands.motion.params
+        assert motion_params.sampling_mode == "adaptive"
+        assert bool(motion_params.truncate_on_clip_end) is True
+        assert str(motion_params.motion_file).endswith("flip_360_001__A304_nocollide_pad2s4s.npz")
+
+        rewards = OmegaConf.to_container(cfg.reward, resolve=True)
+        assert ("actuator_torque_envelope_l2" in rewards) is has_nltau_soft
+        assert ("joint_vel_limits_l2" in rewards) is has_nltau_soft
+        if has_nltau_soft:
+            ep = rewards["actuator_torque_envelope_l2"]["params"]
+            assert rewards["actuator_torque_envelope_l2"]["weight"] == -0.05
+            assert rewards["joint_vel_limits_l2"]["weight"] == -0.05
+            assert rewards["joint_vel_limits_l2"]["params"]["margin"] == 1.0
+            assert ep["rolloff_power"] == 2.0
+            assert ep["corner_velocity_limits"][".*_ankle_(pitch|roll)_joint"] == 29.6
+
+        if is_unidr:
+            sources, snapshots = build_sources(cfg, REPO_ROOT)
+            assert [s["source"] for s in snapshots] == ["isaacsim", "isaacgym", "genesis", "motrix"]
+            assert len(sources) == 4
+            ig_snap = next(s for s in snapshots if s["source"] == "isaacgym")
+            assert ig_snap["env"]["isaacgym_use_gpu_physx"] is True
+            assert ig_snap["env"]["isaacgym_use_gpu_pipeline"] is False
+            manifest = build_manifest(cfg, REPO_ROOT, snapshots)
+            assert manifest["assets"]["src/unilab/assets/robots/g1/g1_pace.xml"] == PACE_G1_XML_SHA256
+            assert "src/unilab/assets/robots/g1/scene_flat_pace.xml" in manifest["assets"]
+
+
+def test_pace_xml_matches_identified_yaml_and_preserves_pd_gains():
+    import hashlib
+    import mujoco
+    import yaml
+
+    from unisim.backend.isaacsim.worker import _WorkerContext
+    from unisim.backend.subprocess_ipc.sensors import scan_scene_metadata
+
+    g1_dir = REPO_ROOT / "src/unilab/assets/robots/g1"
+    pace = yaml.safe_load((g1_dir / "g1_29dof_pace_identified_params.yaml").read_text(encoding="utf-8"))
+    arrays = pace["symmetric_for_rl"]["arrays"]
+    joint_order = list(pace["joint_order"])
+
+    pace_xml_sha = hashlib.sha256((g1_dir / "g1_pace.xml").read_bytes()).hexdigest()
+    assert pace_xml_sha == PACE_G1_XML_SHA256
+
+    meta_orig = scan_scene_metadata(str(g1_dir / "scene_flat.xml"))
+    meta_pace = scan_scene_metadata(str(g1_dir / "scene_flat_pace.xml"))
+    assert list(meta_pace.joint_names) == joint_order
+    np.testing.assert_allclose(meta_pace.joint_armature, arrays["armature"], atol=1e-6)
+    np.testing.assert_allclose(meta_pace.joint_damping, arrays["viscous_damping"], atol=1e-6)
+    np.testing.assert_allclose(meta_orig.joint_damping, np.zeros(29), atol=1e-12)
+    np.testing.assert_allclose(meta_pace.joint_frictionloss, meta_orig.joint_frictionloss, atol=1e-12)
+
+    # PD actuator gains/forcerange must remain identical to g1.xml (no damping leakage into nominal_kd).
+    assert len(meta_pace.actuators) == len(meta_orig.actuators) == 29
+    for a_p, a_o in zip(meta_pace.actuators, meta_orig.actuators, strict=True):
+        assert a_p.joint_name == a_o.joint_name
+        assert a_p.kp == pytest.approx(a_o.kp)
+        assert a_p.kv == pytest.approx(a_o.kv)
+        assert a_p.forcerange == a_o.forcerange
+
+    # Verify MuJoCo loads the exact same armature and passive damping on all 29 actuated DoFs.
+    mj_model = mujoco.MjModel.from_xml_path(str(g1_dir / "scene_flat_pace.xml"))
+    np.testing.assert_allclose(mj_model.dof_armature[6:], arrays["armature"], atol=1e-6)
+    np.testing.assert_allclose(mj_model.dof_damping[6:], arrays["viscous_damping"], atol=1e-6)
+
+    # Verify IsaacSimWorker._actuator_dicts maps passive damping -> viscous_friction cleanly without touching kv.
+    payload = {
+        "dof_stiffness": [a.kp for a in meta_pace.actuators],
+        "dof_damping": [a.kv for a in meta_pace.actuators],
+        "dof_effort": [a.forcerange[1] for a in meta_pace.actuators],
+        "dof_armature": list(meta_pace.joint_armature),
+        "dof_passive_damping": list(meta_pace.joint_damping),
+        "dof_friction": list(meta_pace.joint_frictionloss),
+    }
+    gains = _WorkerContext._actuator_dicts(payload, joint_order)
+    assert gains["damping"]["left_ankle_pitch_joint"] == pytest.approx(1.814)
+    assert gains["viscous_friction"]["left_ankle_pitch_joint"] == pytest.approx(2.145487)
+    # Backwards compatibility when older payloads omit dof_passive_damping.
+    payload_legacy = {k: v for k, v in payload.items() if k != "dof_passive_damping"}
+    gains_legacy = _WorkerContext._actuator_dicts(payload_legacy, joint_order)
+    assert all(v == 0.0 for v in gains_legacy["viscous_friction"].values())
+
+
+@pytest.mark.parametrize(
     "task_name",
     [
         "g1_flip_tracking/unidr_mimic_torso_x2",
@@ -444,6 +558,8 @@ def test_build_manifest_accepts_pad2s4s_adp_and_nltau(monkeypatch, task_name):
         "g1_flip_tracking/unidr_mimic_torso_bemf_dr_x2",
         "g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_nltau_x2",
         "g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_nltau_soft_x2",
+        "g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_pace_x2",
+        "g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_nltau_soft_pace_x2",
     ],
 )
 def test_mujoco_smoke_export_and_deploy_parity_torso_imu(tmp_path: Path, task_name: str):

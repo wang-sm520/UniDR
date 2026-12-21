@@ -40,6 +40,8 @@ MOTION_PINS = {
         "b530b9f4301d2499d619cdb22efd37cd26aa2aacef4b866c16a45f510ff83355",
     ),
 }
+PACE_G1_XML_SHA256 = "b62c758e5c03ad67e6a15ec028e8810fdfdec1c456191afef9651968784e7fe4"
+
 EXTRA_MOTION_PINS: dict[str, tuple[tuple[str, str], ...]] = {
     "G1FlipTracking": (
         (
@@ -178,6 +180,10 @@ def build_manifest(cfg: DictConfig, root: Path, snapshots: list[dict]) -> dict[s
         != "61bfcdd543ed8d7eac27e341e52811df8059c6dd04ac9d8043e28fd4d4b7621b"
     ):
         raise ValueError("the successful run's pinned G1 asset is required")
+    if str(cfg.env.scene.model_file).endswith("scene_flat_pace.xml") and (
+        hashes.get("src/unilab/assets/robots/g1/g1_pace.xml") != PACE_G1_XML_SHA256
+    ):
+        raise ValueError("the pinned PACE-calibrated G1 asset is required")
     algorithm = _learner_config(cfg)
     behavior = {"sources": snapshots, "algorithm": algorithm, "assets": hashes}
     if OmegaConf.select(cfg, "unidr.adaptive") is not None:

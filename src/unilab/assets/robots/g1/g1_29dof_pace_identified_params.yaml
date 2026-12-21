@@ -1,0 +1,758 @@
+# ==============================================================================
+# 宇树 G1（29-DoF）PACE 执行器动力学参数辨识最终汇总文件（训练即用版）
+# 生成日期: 2026-12-18
+# 用法示例 (Python):
+#   import yaml
+#   cfg = yaml.safe_load(open("g1_29dof_pace_identified_params.yaml", encoding="utf-8"))
+#   # 1) 对称训练基准 (推荐用于 UniDR / Isaac Lab / MuJoCo):
+#   armature_29 = cfg["symmetric_for_rl"]["arrays"]["armature"]
+#   damping_29  = cfg["symmetric_for_rl"]["arrays"]["viscous_damping"]
+#   # 2) 单机精确数字孪生回放 (含编码器零偏):
+#   raw_by_joint = cfg["raw_identified"]["by_joint"]
+# ==============================================================================
+
+metadata:
+  robot: unitree_g1_29dof
+  method: 'PACE (Plan A: fixed torso_link, 4-group CMA-ES, 500 Hz)'
+  identified_date: '2026-12-18'
+  sim_dt_s: 0.002
+  control_freq_hz: 500
+  delay_mode: command
+  global_delay_steps: 0
+  global_delay_ms: 0.0
+  group_delays_steps:
+    left_arm: 0
+    right_arm: 0
+    waist: 0
+    legs: 0
+  validation_1p3x_multisine:
+    Isaac-Pace-G1-LeftArm-v0:
+      baseline_rmse_rad: 0.02301
+      pace_rmse_rad: 0.01181
+      rmse_reduction_pct: 48.68
+      joints_improved: 7/7
+    Isaac-Pace-G1-Legs-v0:
+      baseline_rmse_rad: 0.01937
+      pace_rmse_rad: 0.0079
+      rmse_reduction_pct: 59.2
+      joints_improved: 12/12
+    Isaac-Pace-G1-RightArm-v0:
+      baseline_rmse_rad: 0.0234
+      pace_rmse_rad: 0.01248
+      rmse_reduction_pct: 46.68
+      joints_improved: 7/7
+    Isaac-Pace-G1-Waist-v0:
+      baseline_rmse_rad: 0.0351
+      pace_rmse_rad: 0.01434
+      rmse_reduction_pct: 59.15
+      joints_improved: 3/3
+  units:
+    armature: kg*m^2 (SI，可直接用于 Isaac Lab 与 MuJoCo <joint armature=...>)
+    viscous_damping: N*m*s/rad (SI，可直接用于 Isaac Lab 与 MuJoCo <joint damping=...>)
+    static_friction_coeff_physx: 无量纲 PhysX 关节静摩擦系数（仅适用于 Isaac Lab/PhysX，不可直接作为 MuJoCo frictionloss[Nm]）
+    dynamic_friction_coeff_physx: 无量纲 PhysX 关节动摩擦系数（仅适用于 Isaac Lab/PhysX）
+    encoder_bias: rad（仿真真实角 = 编码器读数 + encoder_bias；含少量低增益重力静态偏置，仅建议作为域随机化幅度参考）
+  usage_notes:
+  - 推荐 RL / UniDR 训练默认优先使用 symmetric_for_rl 中的 armature 与 viscous_damping 作为名义中心值，再叠加域随机化。
+  - 若需针对本台真机做高精度数字孪生复现（如开环轨迹回放），请使用 raw_identified（含逐关节原始值与 encoder_bias）。
+  - waist_roll_joint 与 waist_pitch_joint 的阻尼 (~3.50) 与摩擦 (~0.50) 贴近搜索上界，但 1.3x 未见验证误差仍下降 64.6%/58.7%，可直接使用。
+  - left_hip_roll 与 right_hip_roll 原始电枢惯量存在差异 (0.1756 vs 0.0613)，symmetric_for_rl 已做左右对称均值化 (0.1185)。
+  backend_compatibility:
+    isaac_lab_physx5:
+      armature: 直接 1:1 使用 (SI, kg*m^2)
+      viscous_damping: 直接 1:1 使用 (关节被动阻尼，切勿错填进 PD 控制器 Kd 导致重复叠加)
+      friction: 直接 1:1 使用 static_friction_coeff_physx / dynamic_friction_coeff_physx
+      encoder_bias: 数字孪生回放可用 raw_identified；RL 训练建议作 ±0.03~0.05 rad 域随机化
+      delay: 底层 500 Hz 总线延迟为 0 steps (<2 ms)；50 Hz 策略请额外叠加推理与通信延迟随机化
+    isaac_gym_physx4:
+      armature: 直接 1:1 使用 (SI, kg*m^2)
+      viscous_damping: 直接 1:1 使用 (关节被动阻尼，勿与 PD 的 Kd 混淆)
+      friction: PhysX 4 与 PhysX 5 关节摩擦实现细节略有差异，建议做单次开环轨迹校验后再锁定
+      encoder_bias: 仅建议作为观测/零偏域随机化参考幅度 (±0.03~0.05 rad)
+      delay: 同上，50 Hz 策略请额外叠加推理延迟随机化
+    mujoco_mjx_mjlab:
+      armature: 直接 1:1 填入 <joint armature="..."/> (SI, kg*m^2)
+      viscous_damping: 直接 1:1 填入 <joint damping="..."/> (关节物理被动阻尼，会与显式 PD 的 Kd 自动叠加，勿重复填入 Kd)
+      friction: 禁止直接填入 <joint frictionloss="..."/>！本文件 friction 为 PhysX 无量纲系数，而 MuJoCo frictionloss 单位为 N*m；建议沿用模型默认/经验域随机化，或基于已采真机数据在 MuJoCo 中单独拟合 frictionloss
+      encoder_bias: 跨引擎不建议写死 29 个具体符号值，仅建议作为 ±0.03~0.05 rad 域随机化参考幅度
+      delay: 底层总线延迟 <2 ms；50 Hz 策略请额外叠加推理延迟随机化
+joint_order:
+- left_hip_pitch_joint
+- left_hip_roll_joint
+- left_hip_yaw_joint
+- left_knee_joint
+- left_ankle_pitch_joint
+- left_ankle_roll_joint
+- right_hip_pitch_joint
+- right_hip_roll_joint
+- right_hip_yaw_joint
+- right_knee_joint
+- right_ankle_pitch_joint
+- right_ankle_roll_joint
+- waist_yaw_joint
+- waist_roll_joint
+- waist_pitch_joint
+- left_shoulder_pitch_joint
+- left_shoulder_roll_joint
+- left_shoulder_yaw_joint
+- left_elbow_joint
+- left_wrist_roll_joint
+- left_wrist_pitch_joint
+- left_wrist_yaw_joint
+- right_shoulder_pitch_joint
+- right_shoulder_roll_joint
+- right_shoulder_yaw_joint
+- right_elbow_joint
+- right_wrist_roll_joint
+- right_wrist_pitch_joint
+- right_wrist_yaw_joint
+joint_groups:
+  legs:
+  - left_hip_pitch_joint
+  - left_hip_roll_joint
+  - left_hip_yaw_joint
+  - left_knee_joint
+  - left_ankle_pitch_joint
+  - left_ankle_roll_joint
+  - right_hip_pitch_joint
+  - right_hip_roll_joint
+  - right_hip_yaw_joint
+  - right_knee_joint
+  - right_ankle_pitch_joint
+  - right_ankle_roll_joint
+  waist:
+  - waist_yaw_joint
+  - waist_roll_joint
+  - waist_pitch_joint
+  left_arm:
+  - left_shoulder_pitch_joint
+  - left_shoulder_roll_joint
+  - left_shoulder_yaw_joint
+  - left_elbow_joint
+  - left_wrist_roll_joint
+  - left_wrist_pitch_joint
+  - left_wrist_yaw_joint
+  right_arm:
+  - right_shoulder_pitch_joint
+  - right_shoulder_roll_joint
+  - right_shoulder_yaw_joint
+  - right_elbow_joint
+  - right_wrist_roll_joint
+  - right_wrist_pitch_joint
+  - right_wrist_yaw_joint
+symmetric_for_rl:
+  description: 左右关节取对称均值后的训练名义参数（推荐直接作为 Isaac Lab / MuJoCo / UniDR 训练基准）
+  by_joint:
+    left_hip_pitch_joint:
+      armature: 0.173794
+      viscous_damping: 1.679971
+      static_friction_coeff_physx: 0.450634
+      dynamic_friction_coeff_physx: 0.450634
+    left_hip_roll_joint:
+      armature: 0.118475
+      viscous_damping: 2.50061
+      static_friction_coeff_physx: 0.36702
+      dynamic_friction_coeff_physx: 0.36702
+    left_hip_yaw_joint:
+      armature: 0.022399
+      viscous_damping: 0.777789
+      static_friction_coeff_physx: 0.477965
+      dynamic_friction_coeff_physx: 0.477965
+    left_knee_joint:
+      armature: 0.054728
+      viscous_damping: 0.243807
+      static_friction_coeff_physx: 0.420076
+      dynamic_friction_coeff_physx: 0.420076
+    left_ankle_pitch_joint:
+      armature: 0.011206
+      viscous_damping: 2.145487
+      static_friction_coeff_physx: 0.465054
+      dynamic_friction_coeff_physx: 0.465054
+    left_ankle_roll_joint:
+      armature: 0.022645
+      viscous_damping: 0.042978
+      static_friction_coeff_physx: 0.022652
+      dynamic_friction_coeff_physx: 0.022652
+    right_hip_pitch_joint:
+      armature: 0.173794
+      viscous_damping: 1.679971
+      static_friction_coeff_physx: 0.450634
+      dynamic_friction_coeff_physx: 0.450634
+    right_hip_roll_joint:
+      armature: 0.118475
+      viscous_damping: 2.50061
+      static_friction_coeff_physx: 0.36702
+      dynamic_friction_coeff_physx: 0.36702
+    right_hip_yaw_joint:
+      armature: 0.022399
+      viscous_damping: 0.777789
+      static_friction_coeff_physx: 0.477965
+      dynamic_friction_coeff_physx: 0.477965
+    right_knee_joint:
+      armature: 0.054728
+      viscous_damping: 0.243807
+      static_friction_coeff_physx: 0.420076
+      dynamic_friction_coeff_physx: 0.420076
+    right_ankle_pitch_joint:
+      armature: 0.011206
+      viscous_damping: 2.145487
+      static_friction_coeff_physx: 0.465054
+      dynamic_friction_coeff_physx: 0.465054
+    right_ankle_roll_joint:
+      armature: 0.022645
+      viscous_damping: 0.042978
+      static_friction_coeff_physx: 0.022652
+      dynamic_friction_coeff_physx: 0.022652
+    waist_yaw_joint:
+      armature: 0.004828
+      viscous_damping: 1.442794
+      static_friction_coeff_physx: 0.180945
+      dynamic_friction_coeff_physx: 0.180945
+    waist_roll_joint:
+      armature: 0.003519
+      viscous_damping: 3.498429
+      static_friction_coeff_physx: 0.499543
+      dynamic_friction_coeff_physx: 0.499543
+    waist_pitch_joint:
+      armature: 0.003701
+      viscous_damping: 3.498741
+      static_friction_coeff_physx: 0.499729
+      dynamic_friction_coeff_physx: 0.499729
+    left_shoulder_pitch_joint:
+      armature: 0.001538
+      viscous_damping: 0.160689
+      static_friction_coeff_physx: 0.192443
+      dynamic_friction_coeff_physx: 0.192443
+    left_shoulder_roll_joint:
+      armature: 0.002022
+      viscous_damping: 0.011738
+      static_friction_coeff_physx: 0.392569
+      dynamic_friction_coeff_physx: 0.392569
+    left_shoulder_yaw_joint:
+      armature: 0.002881
+      viscous_damping: 0.005565
+      static_friction_coeff_physx: 0.157127
+      dynamic_friction_coeff_physx: 0.157127
+    left_elbow_joint:
+      armature: 0.001612
+      viscous_damping: 0.009975
+      static_friction_coeff_physx: 0.246054
+      dynamic_friction_coeff_physx: 0.246054
+    left_wrist_roll_joint:
+      armature: 0.006441
+      viscous_damping: 0.01207
+      static_friction_coeff_physx: 0.344131
+      dynamic_friction_coeff_physx: 0.344131
+    left_wrist_pitch_joint:
+      armature: 0.006961
+      viscous_damping: 0.154388
+      static_friction_coeff_physx: 0.095924
+      dynamic_friction_coeff_physx: 0.095924
+    left_wrist_yaw_joint:
+      armature: 0.014207
+      viscous_damping: 0.054799
+      static_friction_coeff_physx: 0.123954
+      dynamic_friction_coeff_physx: 0.123954
+    right_shoulder_pitch_joint:
+      armature: 0.001538
+      viscous_damping: 0.160689
+      static_friction_coeff_physx: 0.192443
+      dynamic_friction_coeff_physx: 0.192443
+    right_shoulder_roll_joint:
+      armature: 0.002022
+      viscous_damping: 0.011738
+      static_friction_coeff_physx: 0.392569
+      dynamic_friction_coeff_physx: 0.392569
+    right_shoulder_yaw_joint:
+      armature: 0.002881
+      viscous_damping: 0.005565
+      static_friction_coeff_physx: 0.157127
+      dynamic_friction_coeff_physx: 0.157127
+    right_elbow_joint:
+      armature: 0.001612
+      viscous_damping: 0.009975
+      static_friction_coeff_physx: 0.246054
+      dynamic_friction_coeff_physx: 0.246054
+    right_wrist_roll_joint:
+      armature: 0.006441
+      viscous_damping: 0.01207
+      static_friction_coeff_physx: 0.344131
+      dynamic_friction_coeff_physx: 0.344131
+    right_wrist_pitch_joint:
+      armature: 0.006961
+      viscous_damping: 0.154388
+      static_friction_coeff_physx: 0.095924
+      dynamic_friction_coeff_physx: 0.095924
+    right_wrist_yaw_joint:
+      armature: 0.014207
+      viscous_damping: 0.054799
+      static_friction_coeff_physx: 0.123954
+      dynamic_friction_coeff_physx: 0.123954
+  arrays:
+    armature:
+    - 0.173794
+    - 0.118475
+    - 0.022399
+    - 0.054728
+    - 0.011206
+    - 0.022645
+    - 0.173794
+    - 0.118475
+    - 0.022399
+    - 0.054728
+    - 0.011206
+    - 0.022645
+    - 0.004828
+    - 0.003519
+    - 0.003701
+    - 0.001538
+    - 0.002022
+    - 0.002881
+    - 0.001612
+    - 0.006441
+    - 0.006961
+    - 0.014207
+    - 0.001538
+    - 0.002022
+    - 0.002881
+    - 0.001612
+    - 0.006441
+    - 0.006961
+    - 0.014207
+    viscous_damping:
+    - 1.679971
+    - 2.50061
+    - 0.777789
+    - 0.243807
+    - 2.145487
+    - 0.042978
+    - 1.679971
+    - 2.50061
+    - 0.777789
+    - 0.243807
+    - 2.145487
+    - 0.042978
+    - 1.442794
+    - 3.498429
+    - 3.498741
+    - 0.160689
+    - 0.011738
+    - 0.005565
+    - 0.009975
+    - 0.01207
+    - 0.154388
+    - 0.054799
+    - 0.160689
+    - 0.011738
+    - 0.005565
+    - 0.009975
+    - 0.01207
+    - 0.154388
+    - 0.054799
+    static_friction_coeff_physx:
+    - 0.450634
+    - 0.36702
+    - 0.477965
+    - 0.420076
+    - 0.465054
+    - 0.022652
+    - 0.450634
+    - 0.36702
+    - 0.477965
+    - 0.420076
+    - 0.465054
+    - 0.022652
+    - 0.180945
+    - 0.499543
+    - 0.499729
+    - 0.192443
+    - 0.392569
+    - 0.157127
+    - 0.246054
+    - 0.344131
+    - 0.095924
+    - 0.123954
+    - 0.192443
+    - 0.392569
+    - 0.157127
+    - 0.246054
+    - 0.344131
+    - 0.095924
+    - 0.123954
+    dynamic_friction_coeff_physx:
+    - 0.450634
+    - 0.36702
+    - 0.477965
+    - 0.420076
+    - 0.465054
+    - 0.022652
+    - 0.450634
+    - 0.36702
+    - 0.477965
+    - 0.420076
+    - 0.465054
+    - 0.022652
+    - 0.180945
+    - 0.499543
+    - 0.499729
+    - 0.192443
+    - 0.392569
+    - 0.157127
+    - 0.246054
+    - 0.344131
+    - 0.095924
+    - 0.123954
+    - 0.192443
+    - 0.392569
+    - 0.157127
+    - 0.246054
+    - 0.344131
+    - 0.095924
+    - 0.123954
+  recommended_dr_ranges:
+    armature_scale:
+    - 0.8
+    - 1.2
+    hip_roll_armature_range_kg_m2:
+    - 0.06
+    - 0.18
+    viscous_damping_scale:
+    - 0.75
+    - 1.25
+    physx_friction_scale:
+    - 0.7
+    - 1.3
+    encoder_bias_offset_rad:
+    - -0.05
+    - 0.05
+    action_delay_steps_at_500hz:
+    - 0
+    - 1
+raw_identified:
+  description: 本台 G1 真机 PACE 四分组原始辨识结果（含 encoder_bias，对应 1.3x 验证全部 29/29 关节降幅）
+  by_joint:
+    left_hip_pitch_joint:
+      armature: 0.17739
+      viscous_damping: 1.734563
+      static_friction_coeff_physx: 0.454351
+      dynamic_friction_coeff_physx: 0.454351
+      encoder_bias: -0.045037
+    left_hip_roll_joint:
+      armature: 0.175607
+      viscous_damping: 2.899191
+      static_friction_coeff_physx: 0.350336
+      dynamic_friction_coeff_physx: 0.350336
+      encoder_bias: 0.076341
+    left_hip_yaw_joint:
+      armature: 0.018655
+      viscous_damping: 0.447292
+      static_friction_coeff_physx: 0.469583
+      dynamic_friction_coeff_physx: 0.469583
+      encoder_bias: 0.053977
+    left_knee_joint:
+      armature: 0.053419
+      viscous_damping: 0.284916
+      static_friction_coeff_physx: 0.421408
+      dynamic_friction_coeff_physx: 0.421408
+      encoder_bias: 0.041757
+    left_ankle_pitch_joint:
+      armature: 0.010102
+      viscous_damping: 1.957158
+      static_friction_coeff_physx: 0.456695
+      dynamic_friction_coeff_physx: 0.456695
+      encoder_bias: -0.030511
+    left_ankle_roll_joint:
+      armature: 0.031266
+      viscous_damping: 0.034905
+      static_friction_coeff_physx: 0.019186
+      dynamic_friction_coeff_physx: 0.019186
+      encoder_bias: 0.028314
+    right_hip_pitch_joint:
+      armature: 0.170198
+      viscous_damping: 1.625378
+      static_friction_coeff_physx: 0.446916
+      dynamic_friction_coeff_physx: 0.446916
+      encoder_bias: -0.052505
+    right_hip_roll_joint:
+      armature: 0.061343
+      viscous_damping: 2.102029
+      static_friction_coeff_physx: 0.383705
+      dynamic_friction_coeff_physx: 0.383705
+      encoder_bias: -0.018273
+    right_hip_yaw_joint:
+      armature: 0.026143
+      viscous_damping: 1.108286
+      static_friction_coeff_physx: 0.486348
+      dynamic_friction_coeff_physx: 0.486348
+      encoder_bias: 0.066606
+    right_knee_joint:
+      armature: 0.056038
+      viscous_damping: 0.202698
+      static_friction_coeff_physx: 0.418744
+      dynamic_friction_coeff_physx: 0.418744
+      encoder_bias: -0.019416
+    right_ankle_pitch_joint:
+      armature: 0.01231
+      viscous_damping: 2.333816
+      static_friction_coeff_physx: 0.473413
+      dynamic_friction_coeff_physx: 0.473413
+      encoder_bias: -0.042901
+    right_ankle_roll_joint:
+      armature: 0.014024
+      viscous_damping: 0.051051
+      static_friction_coeff_physx: 0.026119
+      dynamic_friction_coeff_physx: 0.026119
+      encoder_bias: 0.02939
+    waist_yaw_joint:
+      armature: 0.004828
+      viscous_damping: 1.442794
+      static_friction_coeff_physx: 0.180945
+      dynamic_friction_coeff_physx: 0.180945
+      encoder_bias: -0.079347
+    waist_roll_joint:
+      armature: 0.003519
+      viscous_damping: 3.498429
+      static_friction_coeff_physx: 0.499543
+      dynamic_friction_coeff_physx: 0.499543
+      encoder_bias: 0.001832
+    waist_pitch_joint:
+      armature: 0.003701
+      viscous_damping: 3.498741
+      static_friction_coeff_physx: 0.499729
+      dynamic_friction_coeff_physx: 0.499729
+      encoder_bias: 0.010426
+    left_shoulder_pitch_joint:
+      armature: 0.001536
+      viscous_damping: 0.183257
+      static_friction_coeff_physx: 0.23408
+      dynamic_friction_coeff_physx: 0.23408
+      encoder_bias: 0.078897
+    left_shoulder_roll_joint:
+      armature: 0.002256
+      viscous_damping: 0.013523
+      static_friction_coeff_physx: 0.39041
+      dynamic_friction_coeff_physx: 0.39041
+      encoder_bias: -0.012669
+    left_shoulder_yaw_joint:
+      armature: 0.003073
+      viscous_damping: 0.005036
+      static_friction_coeff_physx: 0.150349
+      dynamic_friction_coeff_physx: 0.150349
+      encoder_bias: 0.060727
+    left_elbow_joint:
+      armature: 0.001615
+      viscous_damping: 0.008776
+      static_friction_coeff_physx: 0.202557
+      dynamic_friction_coeff_physx: 0.202557
+      encoder_bias: -0.076853
+    left_wrist_roll_joint:
+      armature: 0.007128
+      viscous_damping: 0.014031
+      static_friction_coeff_physx: 0.30022
+      dynamic_friction_coeff_physx: 0.30022
+      encoder_bias: 0.013559
+    left_wrist_pitch_joint:
+      armature: 0.007285
+      viscous_damping: 0.142096
+      static_friction_coeff_physx: 0.103468
+      dynamic_friction_coeff_physx: 0.103468
+      encoder_bias: 0.069171
+    left_wrist_yaw_joint:
+      armature: 0.0136
+      viscous_damping: 0.042809
+      static_friction_coeff_physx: 0.13627
+      dynamic_friction_coeff_physx: 0.13627
+      encoder_bias: 0.070964
+    right_shoulder_pitch_joint:
+      armature: 0.001539
+      viscous_damping: 0.138121
+      static_friction_coeff_physx: 0.150807
+      dynamic_friction_coeff_physx: 0.150807
+      encoder_bias: 0.07754
+    right_shoulder_roll_joint:
+      armature: 0.001788
+      viscous_damping: 0.009954
+      static_friction_coeff_physx: 0.394728
+      dynamic_friction_coeff_physx: 0.394728
+      encoder_bias: -0.001401
+    right_shoulder_yaw_joint:
+      armature: 0.002688
+      viscous_damping: 0.006094
+      static_friction_coeff_physx: 0.163905
+      dynamic_friction_coeff_physx: 0.163905
+      encoder_bias: 0.06179
+    right_elbow_joint:
+      armature: 0.001608
+      viscous_damping: 0.011175
+      static_friction_coeff_physx: 0.289551
+      dynamic_friction_coeff_physx: 0.289551
+      encoder_bias: -0.078762
+    right_wrist_roll_joint:
+      armature: 0.005753
+      viscous_damping: 0.01011
+      static_friction_coeff_physx: 0.388041
+      dynamic_friction_coeff_physx: 0.388041
+      encoder_bias: -0.015661
+    right_wrist_pitch_joint:
+      armature: 0.006638
+      viscous_damping: 0.166681
+      static_friction_coeff_physx: 0.088381
+      dynamic_friction_coeff_physx: 0.088381
+      encoder_bias: -0.074764
+    right_wrist_yaw_joint:
+      armature: 0.014814
+      viscous_damping: 0.066789
+      static_friction_coeff_physx: 0.111639
+      dynamic_friction_coeff_physx: 0.111639
+      encoder_bias: -0.060544
+  arrays:
+    armature:
+    - 0.17739
+    - 0.175607
+    - 0.018655
+    - 0.053419
+    - 0.010102
+    - 0.031266
+    - 0.170198
+    - 0.061343
+    - 0.026143
+    - 0.056038
+    - 0.01231
+    - 0.014024
+    - 0.004828
+    - 0.003519
+    - 0.003701
+    - 0.001536
+    - 0.002256
+    - 0.003073
+    - 0.001615
+    - 0.007128
+    - 0.007285
+    - 0.0136
+    - 0.001539
+    - 0.001788
+    - 0.002688
+    - 0.001608
+    - 0.005753
+    - 0.006638
+    - 0.014814
+    viscous_damping:
+    - 1.734563
+    - 2.899191
+    - 0.447292
+    - 0.284916
+    - 1.957158
+    - 0.034905
+    - 1.625378
+    - 2.102029
+    - 1.108286
+    - 0.202698
+    - 2.333816
+    - 0.051051
+    - 1.442794
+    - 3.498429
+    - 3.498741
+    - 0.183257
+    - 0.013523
+    - 0.005036
+    - 0.008776
+    - 0.014031
+    - 0.142096
+    - 0.042809
+    - 0.138121
+    - 0.009954
+    - 0.006094
+    - 0.011175
+    - 0.01011
+    - 0.166681
+    - 0.066789
+    static_friction_coeff_physx:
+    - 0.454351
+    - 0.350336
+    - 0.469583
+    - 0.421408
+    - 0.456695
+    - 0.019186
+    - 0.446916
+    - 0.383705
+    - 0.486348
+    - 0.418744
+    - 0.473413
+    - 0.026119
+    - 0.180945
+    - 0.499543
+    - 0.499729
+    - 0.23408
+    - 0.39041
+    - 0.150349
+    - 0.202557
+    - 0.30022
+    - 0.103468
+    - 0.13627
+    - 0.150807
+    - 0.394728
+    - 0.163905
+    - 0.289551
+    - 0.388041
+    - 0.088381
+    - 0.111639
+    dynamic_friction_coeff_physx:
+    - 0.454351
+    - 0.350336
+    - 0.469583
+    - 0.421408
+    - 0.456695
+    - 0.019186
+    - 0.446916
+    - 0.383705
+    - 0.486348
+    - 0.418744
+    - 0.473413
+    - 0.026119
+    - 0.180945
+    - 0.499543
+    - 0.499729
+    - 0.23408
+    - 0.39041
+    - 0.150349
+    - 0.202557
+    - 0.30022
+    - 0.103468
+    - 0.13627
+    - 0.150807
+    - 0.394728
+    - 0.163905
+    - 0.289551
+    - 0.388041
+    - 0.088381
+    - 0.111639
+    encoder_bias:
+    - -0.045037
+    - 0.076341
+    - 0.053977
+    - 0.041757
+    - -0.030511
+    - 0.028314
+    - -0.052505
+    - -0.018273
+    - 0.066606
+    - -0.019416
+    - -0.042901
+    - 0.02939
+    - -0.079347
+    - 0.001832
+    - 0.010426
+    - 0.078897
+    - -0.012669
+    - 0.060727
+    - -0.076853
+    - 0.013559
+    - 0.069171
+    - 0.070964
+    - 0.07754
+    - -0.001401
+    - 0.06179
+    - -0.078762
+    - -0.015661
+    - -0.074764
+    - -0.060544

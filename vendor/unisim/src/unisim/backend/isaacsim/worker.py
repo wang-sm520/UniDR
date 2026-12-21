@@ -366,20 +366,21 @@ class _WorkerContext:
         if not joint_names:
             raise ValueError("isaacsim INIT requires the MJCF joint-name contract")
         gains = self._actuator_dicts(payload, joint_names)
+        actuator_kwargs: dict[str, Any] = {
+            "joint_names_expr": [".*"],
+            "stiffness": gains["stiffness"],
+            "damping": gains["damping"],
+            "effort_limit_sim": gains["effort"],
+            "armature": gains["armature"],
+            "friction": gains["friction"],
+        }
+        if any(value != 0.0 for value in gains["viscous_friction"].values()):
+            actuator_kwargs["viscous_friction"] = gains["viscous_friction"]
         robot_cfg = ArticulationCfg(
             prim_path="/World/envs/env_.*/Robot",
             articulation_root_prim_path=articulation_root,
             spawn=sim_utils.UsdFileCfg(usd_path=converter.usd_path),
-            actuators={
-                "all": ImplicitActuatorCfg(
-                    joint_names_expr=[".*"],
-                    stiffness=gains["stiffness"],
-                    damping=gains["damping"],
-                    effort_limit_sim=gains["effort"],
-                    armature=gains["armature"],
-                    friction=gains["friction"],
-                )
-            },
+            actuators={"all": ImplicitActuatorCfg(**actuator_kwargs)},
         )
         sim_cfg = sim_utils.SimulationCfg(dt=self.sim_dt, device=self.device)
         self.sim = sim_utils.SimulationContext(sim_cfg)
@@ -574,12 +575,18 @@ class _WorkerContext:
             name: (1.0e9 if value <= 0.0 or value >= 1.0e19 else value)
             for name, value in effort.items()
         }
+        passive_damping = (
+            {name: 0.0 for name in names}
+            if payload.get("dof_passive_damping") is None
+            else values("dof_passive_damping")
+        )
         return {
             "stiffness": values("dof_stiffness"),
             "damping": values("dof_damping"),
             "effort": effort,
             "armature": values("dof_armature"),
             "friction": values("dof_friction"),
+            "viscous_friction": passive_damping,
         }
 
     def _joint_limits(self) -> tuple[list[float], list[float], list[float]]:

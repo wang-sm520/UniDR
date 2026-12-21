@@ -168,6 +168,8 @@ class SceneMetadata:
     """Per-joint ``range`` aligned with ``joint_names``; ``(-inf, inf)`` when undeclared."""
     joint_armature: tuple[float, ...] = ()
     """Per-joint ``armature`` aligned with ``joint_names`` (defaults-class resolved)."""
+    joint_damping: tuple[float, ...] = ()
+    """Per-joint passive viscous ``damping`` aligned with ``joint_names`` (defaults-class resolved)."""
     joint_frictionloss: tuple[float, ...] = ()
     """Per-joint ``frictionloss`` aligned with ``joint_names`` (defaults-class resolved)."""
     dr_geoms: tuple[dict, ...] = ()
@@ -333,6 +335,7 @@ def _scan_one_file(path: Path, metadata: dict) -> None:
                     (-np.inf, np.inf) if joint_range is None else joint_range
                 )
                 metadata["joint_armature"].append(float(attrs.get("armature", 0.0)))
+                metadata["joint_damping"].append(float(attrs.get("damping", 0.0)))
                 metadata["joint_frictionloss"].append(float(attrs.get("frictionloss", 0.0)))
             elif child.tag == "body":
                 walk_body(child, body_class)
@@ -585,6 +588,7 @@ def scan_scene_metadata(model_file: str, *, backend_label: str = "subprocess") -
         "joint_names": [],
         "joint_ranges": [],
         "joint_armature": [],
+        "joint_damping": [],
         "joint_frictionloss": [],
         "body_names": [],
         "actuators": [],
@@ -637,6 +641,7 @@ def scan_scene_metadata(model_file: str, *, backend_label: str = "subprocess") -
         actuators=tuple(actuators),
         joint_ranges=tuple(raw["joint_ranges"]),
         joint_armature=tuple(raw["joint_armature"]),
+        joint_damping=tuple(raw["joint_damping"]),
         joint_frictionloss=tuple(raw["joint_frictionloss"]),
         dr_geoms=tuple(raw["dr_geoms"]),
     )
