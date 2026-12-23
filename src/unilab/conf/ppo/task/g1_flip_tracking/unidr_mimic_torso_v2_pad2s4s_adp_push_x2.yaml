@@ -1,0 +1,19 @@
+# @package _global_
+# v3 Group A + stronger/more frequent full-episode push_robot DR (standing + backflip).
+# Non-MuJoCo backends fail closed on non-zero angular push, so roll/pitch/yaw remain [0.0, 0.0].
+defaults:
+  - /task/g1_flip_tracking/unidr_mimic_torso_v2_pad2s4s_adp_x2
+  - _self_
+
+env:
+  events:
+    push_robot:
+      interval_range_s: [0.6, 1.8]
+      params:
+        velocity_range:
+          x: [-0.65, 0.65]
+          y: [-0.65, 0.65]
+          z: [-0.25, 0.25]
+          roll: [0.0, 0.0]
+          pitch: [0.0, 0.0]
+          yaw: [0.0, 0.0]

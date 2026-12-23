@@ -416,9 +416,69 @@ def test_pad2s4s_adp_nltau_soft_configs_compose(task_name, is_unidr):
 
 
 @pytest.mark.parametrize(
+    "task_name,is_unidr",
+    [
+        ("g1_flip_tracking/isaacsim_mimic_torso_v2_pad2s4s_adp_push_x2", False),
+        ("g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_push_x2", True),
+        ("g1_flip_tracking/unidr_four_gpu_mimic_torso_v2_pad2s4s_adp_push_x2", True),
+    ],
+)
+def test_pad2s4s_adp_push_configs_compose(task_name, is_unidr):
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONF_DIR)):
+        cfg = compose("config", overrides=[f"task={task_name}"])
+        assert cfg.training.task_name == "G1FlipTracking"
+        assert int(cfg.algo.max_iterations) == 10000
+        assert int(cfg.algo.save_interval) == 500
+        assert int(cfg.algo.num_envs) == (1024 if is_unidr else 4096)
+        assert str(cfg.env.scene.model_file) == "src/unilab/assets/robots/g1/scene_flat.xml"
+
+        motion_params = cfg.env.commands.motion.params
+        assert motion_params.sampling_mode == "adaptive"
+        assert bool(motion_params.truncate_on_clip_end) is True
+        assert str(motion_params.motion_file).endswith("flip_360_001__A304_nocollide_pad2s4s.npz")
+
+        rewards = OmegaConf.to_container(cfg.reward, resolve=True)
+        assert rewards["action_rate_l2"]["weight"] == -0.02
+        assert rewards["action_acc_l2"]["weight"] == -0.002
+        assert "actuator_bemf_excess_l2" not in rewards
+        assert "actuator_torque_envelope_l2" not in rewards
+        assert "joint_vel_limits_l2" not in rewards
+
+        events = OmegaConf.to_container(cfg.env.events, resolve=True)
+        push = events["push_robot"]
+        assert push["interval_range_s"] == [0.6, 1.8]
+        vr = push["params"]["velocity_range"]
+        assert vr["x"] == [-0.65, 0.65]
+        assert vr["y"] == [-0.65, 0.65]
+        assert vr["z"] == [-0.25, 0.25]
+        assert vr["roll"] == [0.0, 0.0]
+        assert vr["pitch"] == [0.0, 0.0]
+        assert vr["yaw"] == [0.0, 0.0]
+
+        if is_unidr:
+            sources, snapshots = build_sources(cfg, REPO_ROOT)
+            assert [s["source"] for s in snapshots] == ["isaacsim", "isaacgym", "genesis", "motrix"]
+            assert len(sources) == 4
+            for snap in snapshots:
+                sp = snap["env"]["events"]["push_robot"]
+                assert sp["interval_range_s"] == [0.6, 1.8]
+                svr = sp["params"]["velocity_range"]
+                assert svr["x"] == [-0.65, 0.65]
+                assert svr["y"] == [-0.65, 0.65]
+                assert svr["z"] == [-0.25, 0.25]
+                assert svr["roll"] == [0.0, 0.0]
+                assert svr["pitch"] == [0.0, 0.0]
+                assert svr["yaw"] == [0.0, 0.0]
+            ig_snap = next(s for s in snapshots if s["source"] == "isaacgym")
+            assert ig_snap["env"]["isaacgym_use_gpu_physx"] is True
+            assert ig_snap["env"]["isaacgym_use_gpu_pipeline"] is False
+
+
+@pytest.mark.parametrize(
     "task_name",
     [
         "g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_x2",
+        "g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_push_x2",
         "g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_nltau_x2",
         "g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_nltau_soft_x2",
     ],
