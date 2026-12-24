@@ -1498,26 +1498,91 @@ class MjcfSubprocessBackend(SimBackend):
         self._require_state("get_dof_vel")
         return self._slots["dof_state"][:, :, 1]
 
-    def _selected_body_state(self, body_ids: np.ndarray) -> np.ndarray:
+    def _validated_body_ids(self, body_ids: np.ndarray) -> tuple[np.ndarray, bool]:
         ids = np.asarray(body_ids, dtype=np.intp)
         info = self._require_materialized()
         if ids.ndim != 1 or np.any(ids < 0) or np.any(ids >= info.num_bodies):
             raise ValueError(
                 f"body_ids must be a 1-D array in [0, {info.num_bodies}), got {body_ids!r}"
             )
-        return self._body_slot()[:, ids, :]
+        identity = getattr(self, "_identity_body_ids", None)
+        if identity is None or identity.size != info.num_bodies:
+            identity = np.arange(info.num_bodies, dtype=np.intp)
+            self._identity_body_ids = identity
+        is_identity = ids.size == info.num_bodies and bool(np.array_equal(ids, identity))
+        return ids, is_identity
+
+    def _selected_body_state(self, body_ids: np.ndarray) -> np.ndarray:
+        ids, is_identity = self._validated_body_ids(body_ids)
+        slot = self._body_slot()
+        return slot if is_identity else slot[:, ids, :]
 
     def get_body_pos_w(self, body_ids: np.ndarray) -> np.ndarray:
-        return self._selected_body_state(body_ids)[:, :, 0:3]
+        ids, is_identity = self._validated_body_ids(body_ids)
+        pos = self._body_slot()[:, :, 0:3]
+        return pos if is_identity else pos[:, ids, :]
 
     def get_body_quat_w(self, body_ids: np.ndarray) -> np.ndarray:
-        return self._selected_body_state(body_ids)[:, :, 3:7]
+        ids, is_identity = self._validated_body_ids(body_ids)
+        quat = self._body_slot()[:, :, 3:7]
+        return quat if is_identity else quat[:, ids, :]
 
     def get_body_lin_vel_w(self, body_ids: np.ndarray) -> np.ndarray:
-        return self._selected_body_state(body_ids)[:, :, 7:10]
+        ids, is_identity = self._validated_body_ids(body_ids)
+        lin_vel = self._body_slot()[:, :, 7:10]
+        return lin_vel if is_identity else lin_vel[:, ids, :]
 
     def get_body_ang_vel_w(self, body_ids: np.ndarray) -> np.ndarray:
-        return self._selected_body_state(body_ids)[:, :, 10:13]
+        ids, is_identity = self._validated_body_ids(body_ids)
+        ang_vel = self._body_slot()[:, :, 10:13]
+        return ang_vel if is_identity else ang_vel[:, ids, :]
+
+    def get_body_state_w(
+        self, body_ids: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        selected = self._selected_body_state(body_ids)
+        return (
+            selected[:, :, 0:3],
+            selected[:, :, 3:7],
+            selected[:, :, 7:10],
+            selected[:, :, 10:13],
+        )
+
+    def copy_body_state_w(
+        self,
+        body_ids: np.ndarray,
+        out_pos: np.ndarray,
+        out_quat: np.ndarray,
+        out_lin_vel: np.ndarray,
+        out_ang_vel: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        selected = self._selected_body_state(body_ids)
+        out_pos[...] = selected[:, :, 0:3]
+        out_quat[...] = selected[:, :, 3:7]
+        out_lin_vel[...] = selected[:, :, 7:10]
+        out_ang_vel[...] = selected[:, :, 10:13]
+        return out_pos, out_quat, out_lin_vel, out_ang_vel
+
+    def get_body_pose_w_rows(
+        self, env_ids: np.ndarray, body_ids: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        rows = np.asarray(env_ids, dtype=np.intp)
+        ids, is_identity = self._validated_body_ids(body_ids)
+        row_slot = self._body_slot()[rows]
+        selected = row_slot if is_identity else row_slot[:, ids, :]
+        return selected[:, :, 0:3], selected[:, :, 3:7]
+
+    def get_body_lin_vel_w_rows(self, env_ids: np.ndarray, body_ids: np.ndarray) -> np.ndarray:
+        rows = np.asarray(env_ids, dtype=np.intp)
+        ids, is_identity = self._validated_body_ids(body_ids)
+        lin_vel = self._body_slot()[rows, :, 7:10]
+        return lin_vel if is_identity else lin_vel[:, ids, :]
+
+    def get_body_ang_vel_w_rows(self, env_ids: np.ndarray, body_ids: np.ndarray) -> np.ndarray:
+        rows = np.asarray(env_ids, dtype=np.intp)
+        ids, is_identity = self._validated_body_ids(body_ids)
+        ang_vel = self._body_slot()[rows, :, 10:13]
+        return ang_vel if is_identity else ang_vel[:, ids, :]
 
     def get_body_pos_b(self, body_ids: np.ndarray) -> np.ndarray:
         base_state = self._body_slot()[:, self._base_body_id, :]
@@ -1571,6 +1636,13 @@ class MjcfSubprocessBackend(SimBackend):
         local_pos = np.asarray(spec.local_pos, dtype=np.float32)[None, :]
         if kind == KIND_GYRO:
             body_frame = np_quat_apply_inverse_batched(state[:, 3:7], state[:, 10:13])
+            if (
+                local_quat[0, 1] == 0.0
+                and local_quat[0, 2] == 0.0
+                and local_quat[0, 3] == 0.0
+                and abs(float(local_quat[0, 0])) == 1.0
+            ):
+                return body_frame.astype(np.float32, copy=False)
             return np_quat_apply_inverse_batched(local_quat, body_frame).astype(np.float32)
         if kind == KIND_LOCAL_LINVEL:
             offset = np_quat_apply_batched(state[:, 3:7], local_pos)

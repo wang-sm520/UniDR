@@ -199,6 +199,27 @@ def test_materialize_uses_shared_protocol_and_exposes_state(backend: IsaacSimBac
     assert result["timing"]["physics_ms"] >= 0.0
 
 
+def test_subprocess_body_state_copy_and_row_getters_match_full_reads(
+    backend: IsaacSimBackend,
+) -> None:
+    num_bodies = backend.model.num_bodies
+    for body_ids in (np.arange(num_bodies, dtype=np.intp), np.array([3, 1], dtype=np.intp)):
+        pos = backend.get_body_pos_w(body_ids)
+        quat = backend.get_body_quat_w(body_ids)
+        lin = backend.get_body_lin_vel_w(body_ids)
+        ang = backend.get_body_ang_vel_w(body_ids)
+        out = tuple(np.empty_like(arr) for arr in (pos, quat, lin, ang))
+        backend.copy_body_state_w(body_ids, *out)
+        for got, exp in zip(out, (pos, quat, lin, ang), strict=True):
+            np.testing.assert_array_equal(got, exp)
+        rows = np.array([1], dtype=np.intp)
+        r_pos, r_quat = backend.get_body_pose_w_rows(rows, body_ids)
+        np.testing.assert_array_equal(r_pos, pos[rows])
+        np.testing.assert_array_equal(r_quat, quat[rows])
+        np.testing.assert_array_equal(backend.get_body_lin_vel_w_rows(rows, body_ids), lin[rows])
+        np.testing.assert_array_equal(backend.get_body_ang_vel_w_rows(rows, body_ids), ang[rows])
+
+
 def test_env_cleanup_hook_reaps_isaacsim_worker(backend: IsaacSimBackend) -> None:
     """The NpEnv cleanup hook must not leave the external worker alive."""
     proc = backend._proc

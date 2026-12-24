@@ -218,6 +218,14 @@ class _WorkerContext:
         self.collision_filtering_applied = False
         self.slots: dict[str, np.ndarray] = {}
         self._shm_handles: list[Any] = []
+        self._origins_gpu: Any = None
+        self._joint_order_gpu: Any = None
+        self._body_order_gpu: Any = None
+        self._neg_com_pos_b_gpu: Any = None
+        self._gpu_body_native: Any = None
+        self._gpu_state_pack: Any = None
+        self._pin_state_pack: Any = None
+        self._use_fast_gpu_refresh: bool = False
 
     # ------------------------------------------------------------------
     # Cold-path materialization
@@ -499,6 +507,14 @@ class _WorkerContext:
         _all_ids = self.torch.arange(self.num_envs, dtype=self.torch.int32, device="cpu")
         self.robot.root_physx_view.set_material_properties(_mat, _all_ids)
         self.dr = dr_module.NativeDR(self, payload.get("dr_geoms", []), shape_counts)
+        self._origins_gpu = _to_tensor(self.torch, self.env_origins, self.device)
+        self._joint_order_gpu = self.torch.as_tensor(
+            self.native_joint_for_contract, dtype=self.torch.long, device=self.device
+        )
+        self._body_order_gpu = self.torch.as_tensor(
+            self.native_body_for_contract, dtype=self.torch.long, device=self.device
+        )
+        self._neg_com_pos_b_gpu = _to_tensor(self.torch, -self.dr.all_com_pos_b(), self.device)
 
         keyframe_qpos = payload.get("keyframe_qpos")
         if keyframe_qpos is not None:
@@ -632,7 +648,31 @@ class _WorkerContext:
                 tuple(spec["shape"]), dtype=np.dtype(spec["dtype"]), buffer=handle.buf
             )
             self._shm_handles.append(handle)
-        self.refresh_state_slots()
+        # IsaacLab's Articulation tensor does not expose a generic net-contact
+        # force slot. Zero once on attach so the slot stays deterministic
+        # without re-filling 4096*nbody*3 floats on every physics step.
+        self.slots["contact_force"].fill(0.0)
+        self._use_fast_gpu_refresh = bool(
+            self.torch is not None
+            and str(self.device).startswith("cuda")
+            and self.robot is not None
+            and hasattr(self.robot, "root_physx_view")
+            and hasattr(self.robot, "_physics_sim_view")
+            and self._origins_gpu is not None
+            and self._neg_com_pos_b_gpu is not None
+        )
+        if self._use_fast_gpu_refresh:
+            n_floats = 13 + self.num_dof * 2 + self.num_bodies * 13
+            self._gpu_body_native = self.torch.empty(
+                (self.num_envs, self.num_bodies, 13), dtype=self.torch.float32, device=self.device
+            )
+            self._gpu_state_pack = self.torch.empty(
+                (self.num_envs, n_floats), dtype=self.torch.float32, device=self.device
+            )
+            self._pin_state_pack = self.torch.empty(
+                (self.num_envs, n_floats), dtype=self.torch.float32, pin_memory=True
+            )
+        self.refresh_state_slots(update_kinematics=True)
 
     def _state_tensors(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         data = self.robot.data
@@ -648,21 +688,114 @@ class _WorkerContext:
         dof = np.stack((dof_pos, dof_vel), axis=-1)
         return root, dof, body
 
-    def refresh_state_slots(self) -> None:
+    def _refresh_state_slots_gpu(
+        self, rows: np.ndarray | None = None, *, update_kinematics: bool = False
+    ) -> None:
+        """GPU-fused PhysX state read, COM->link velocity, reorder, and single pinned D2H."""
+        if update_kinematics:
+            self.robot._physics_sim_view.update_articulations_kinematic()
+        view = self.robot.root_physx_view
+        if rows is None:
+            count = self.num_envs
+            lt = view.get_link_transforms()
+            lv = view.get_link_velocities()
+            jp = view.get_dof_positions()
+            jv = view.get_dof_velocities()
+            origins = self._origins_gpu
+            neg_com = self._neg_com_pos_b_gpu
+        else:
+            count = int(len(rows))
+            if count == 0:
+                return
+            gpu_rows = self.torch.as_tensor(rows, dtype=self.torch.long, device=self.device)
+            lt = view.get_link_transforms()[gpu_rows]
+            lv = view.get_link_velocities()[gpu_rows]
+            jp = view.get_dof_positions()[gpu_rows]
+            jv = view.get_dof_velocities()[gpu_rows]
+            origins = self._origins_gpu[gpu_rows]
+            neg_com = self._neg_com_pos_b_gpu[gpu_rows]
+
+        # Match ArticulationData.body_link_state_w (xyzw->wxyz + COM->link vel):
+        #   v_link = v_com + omega x R(q) * (-com_pos_b)
+        qx = lt[:, :, 3]
+        qy = lt[:, :, 4]
+        qz = lt[:, :, 5]
+        qw = lt[:, :, 6]
+        cx = neg_com[:, :, 0]
+        cy = neg_com[:, :, 1]
+        cz = neg_com[:, :, 2]
+        tx = 2.0 * (qy * cz - qz * cy)
+        ty = 2.0 * (qz * cx - qx * cz)
+        tz = 2.0 * (qx * cy - qy * cx)
+        rx = cx + qw * tx + (qy * tz - qz * ty)
+        ry = cy + qw * ty + (qz * tx - qx * tz)
+        rz = cz + qw * tz + (qx * ty - qy * tx)
+        wx = lv[:, :, 3]
+        wy = lv[:, :, 4]
+        wz = lv[:, :, 5]
+
+        body_native = self._gpu_body_native[:count]
+        body_native[:, :, :3] = lt[:, :, :3] - origins[:, None, :]
+        body_native[:, :, 3] = qw
+        body_native[:, :, 4] = qx
+        body_native[:, :, 5] = qy
+        body_native[:, :, 6] = qz
+        body_native[:, :, 7] = lv[:, :, 0] + (wy * rz - wz * ry)
+        body_native[:, :, 8] = lv[:, :, 1] + (wz * rx - wx * rz)
+        body_native[:, :, 9] = lv[:, :, 2] + (wx * ry - wy * rx)
+        body_native[:, :, 10:] = lv[:, :, 3:]
+
+        c0 = 13
+        c1 = c0 + self.num_dof * 2
+        pack = self._gpu_state_pack[:count]
+        pack[:, :c0] = body_native[:, 0, :]
+        dof_view = pack[:, c0:c1].view(count, self.num_dof, 2)
+        dof_view[:, :, 0] = jp.index_select(1, self._joint_order_gpu)
+        dof_view[:, :, 1] = jv.index_select(1, self._joint_order_gpu)
+        pack[:, c1:] = body_native.index_select(1, self._body_order_gpu).reshape(count, -1)
+
+        pin = self._pin_state_pack[:count]
+        pin.copy_(pack)
+        host = pin.numpy()
+        root_h = host[:, :c0]
+        dof_h = host[:, c0:c1].reshape(count, self.num_dof, 2)
+        body_h = host[:, c1:].reshape(count, self.num_bodies, 13)
+        if rows is None:
+            np.copyto(self.slots["root_state"], root_h)
+            np.copyto(self.slots["dof_state"], dof_h)
+            np.copyto(self.slots["body_state"], body_h)
+        else:
+            self.slots["root_state"][rows] = root_h
+            self.slots["dof_state"][rows] = dof_h
+            self.slots["body_state"][rows] = body_h
+
+    def refresh_state_slots(
+        self, rows: np.ndarray | None = None, *, update_kinematics: bool = False
+    ) -> None:
+        if self._use_fast_gpu_refresh:
+            self._refresh_state_slots_gpu(rows, update_kinematics=update_kinematics)
+            return
         root, dof, body = self._state_tensors()
-        # IsaacLab reports world-frame positions.  Remove the private clone
-        # translation before publishing UniLab's local-frame state.
-        root = root.copy()
-        body = body.copy()
-        root[:, :3] -= self.env_origins
-        body[:, :, :3] -= self.env_origins[:, None, :]
-        np.copyto(self.slots["root_state"], root)
-        np.copyto(self.slots["dof_state"], dof[:, self.native_joint_for_contract, :])
-        np.copyto(self.slots["body_state"], body[:, self.native_body_for_contract, :])
-        # IsaacLab's Articulation tensor does not expose a generic net-contact
-        # force slot.  Keep the slot deterministic and let the host sensor map
-        # fail closed for contact declarations.
-        self.slots["contact_force"].fill(0.0)
+        if rows is None:
+            # IsaacLab reports world-frame positions.  Remove the private clone
+            # translation before publishing UniLab's local-frame state.
+            root = root.copy()
+            body = body.copy()
+            root[:, :3] -= self.env_origins
+            body[:, :, :3] -= self.env_origins[:, None, :]
+            np.copyto(self.slots["root_state"], root)
+            np.copyto(self.slots["dof_state"], dof[:, self.native_joint_for_contract, :])
+            np.copyto(self.slots["body_state"], body[:, self.native_body_for_contract, :])
+        else:
+            if len(rows) == 0:
+                return
+            root_r = root[rows].copy()
+            body_r = body[rows].copy()
+            root_r[:, :3] -= self.env_origins[rows]
+            body_r[:, :, :3] -= self.env_origins[rows, None, :]
+            self.slots["root_state"][rows] = root_r
+            self.slots["dof_state"][rows] = dof[rows][:, self.native_joint_for_contract, :]
+            self.slots["body_state"][rows] = body_r[:, self.native_body_for_contract, :]
 
     def step(self, payload: dict[str, Any]) -> dict[str, Any]:
         ctrl = np.asarray(self.slots["ctrl"], dtype=np.float32)
@@ -670,25 +803,31 @@ class _WorkerContext:
             raise ValueError(
                 f"ctrl slot has shape {ctrl.shape}; expected {(self.num_envs, self.num_dof)}"
             )
+        t_up0 = time.perf_counter()
         native_target = np.zeros_like(ctrl)
         native_target[:, self.native_joint_for_contract] = ctrl
         target = _to_tensor(self.torch, native_target, self.device)
         self.robot.set_joint_position_target(target)
+        upload_ms = (time.perf_counter() - t_up0) * 1000.0
         nsteps = int(payload["nsteps"])
         if nsteps <= 0:
             raise ValueError(f"nsteps must be positive, got {nsteps}")
+        # ImplicitActuator forwards fixed joint position targets directly to
+        # PhysX, and subprocess backends reject host pre-step callbacks, so
+        # writing targets once before substeps and advancing ArticulationData
+        # once after substeps is numerically identical to per-substep calls.
         t0 = time.perf_counter()
+        self.robot.write_data_to_sim()
         for _ in range(nsteps):
-            self.robot.write_data_to_sim()
             self.sim.step(render=False)
-            self.robot.update(self.sim_dt)
+        self.robot.update(self.sim_dt * nsteps)
         physics_ms = (time.perf_counter() - t0) * 1000.0
         t0 = time.perf_counter()
-        self.refresh_state_slots()
+        self.refresh_state_slots(update_kinematics=False)
         refresh_ms = (time.perf_counter() - t0) * 1000.0
         return {
             "timing": {
-                "control_upload_ms": 0.0,
+                "control_upload_ms": upload_ms,
                 "physics_ms": physics_ms,
                 "state_refresh_ms": refresh_ms,
             }
@@ -711,8 +850,14 @@ class _WorkerContext:
             raise ValueError(f"reset qpos has shape {qpos.shape}; expected {expected_qpos}")
         if qvel.shape != expected_qvel:
             raise ValueError(f"reset qvel has shape {qvel.shape}; expected {expected_qvel}")
-        self.dr.apply(env_ids_np, payload.get("randomization", {}))
+        t_up0 = time.perf_counter()
+        randomization = payload.get("randomization", {})
+        self.dr.apply(env_ids_np, randomization)
         env_ids = self.torch.as_tensor(env_ids_np, dtype=self.torch.long, device=self.device)
+        if "body_ipos" in randomization and self._neg_com_pos_b_gpu is not None:
+            self._neg_com_pos_b_gpu[env_ids] = _to_tensor(
+                self.torch, -self.dr.com_pos_b_rows(env_ids_np), self.device
+            )
         root_pose_np = qpos[:, :7].copy()
         root_pose_np[:, :3] += self.env_origins[env_ids_np]
         root_pose = _to_tensor(self.torch, root_pose_np, self.device)
@@ -724,10 +869,9 @@ class _WorkerContext:
         native_pos[:, self.native_joint_for_contract] = qpos[:, 7 : 7 + self.num_dof]
         native_vel[:, self.native_joint_for_contract] = qvel[:, 6 : 6 + self.num_dof]
         self.robot.write_root_pose_to_sim(root_pose, env_ids=env_ids)
-        # COM DR changes the conversion offset immediately, while IsaacLab's
-        # cached body_com_pos_b may still belong to the preceding timestamp.
-        # Read the native offset here and write COM velocity explicitly.
-        com = _tensor_numpy(self.robot.root_physx_view.get_coms())[env_ids_np, 0, :3]
+        # COM DR changes the conversion offset immediately; use NativeDR's
+        # verified shadow COM table instead of triggering a full-batch D2H.
+        com = self.dr.root_com_pos_b(env_ids_np)
         root_velocity_np[:, :3] += np.cross(
             root_velocity_np[:, 3:], _quat_rotate_wxyz(qpos[:, 3:7], com)
         )
@@ -741,11 +885,12 @@ class _WorkerContext:
         )
         self.robot.reset(env_ids)
         self.robot.update(self.sim_dt)
+        upload_ms = (time.perf_counter() - t_up0) * 1000.0
         t0 = time.perf_counter()
-        self.refresh_state_slots()
+        self.refresh_state_slots(rows=env_ids_np, update_kinematics=True)
         return {
             "timing": {
-                "set_state_reset_upload_ms": 0.0,
+                "set_state_reset_upload_ms": upload_ms,
                 "set_state_host_cache_refresh_ms": (time.perf_counter() - t0) * 1000.0,
             }
         }
@@ -764,17 +909,27 @@ class _WorkerContext:
         ):
             raise ValueError("invalid root velocity delta")
         view = self.robot.root_physx_view
-        before = _tensor_numpy(view.get_root_velocities()).copy()
-        expected = before.copy()
-        expected[rows, :3] += delta
-        ids = self.torch.as_tensor(rows, dtype=self.torch.long, device=self.device)
+        before_t = view.get_root_velocities().detach().clone()
+        vel_device = before_t.device
+        ids_vel = self.torch.as_tensor(rows, dtype=self.torch.long, device=vel_device)
+        delta_t = self.torch.as_tensor(
+            np.ascontiguousarray(delta), dtype=self.torch.float32, device=vel_device
+        )
+        expected_t = before_t.clone()
+        expected_t[ids_vel, :3] += delta_t
+        ids_sim = (
+            ids_vel
+            if str(vel_device) == str(self.device)
+            else self.torch.as_tensor(rows, dtype=self.torch.long, device=self.device)
+        )
+        write_vel = expected_t[ids_vel]
+        if write_vel.device != ids_sim.device:
+            write_vel = write_vel.to(self.device)
         # A linear COM velocity delta equals the link-origin velocity delta
         # while angular velocity and the COM offset stay unchanged.
-        self.robot.write_root_com_velocity_to_sim(
-            _to_tensor(self.torch, expected[rows], self.device), env_ids=ids
-        )
-        actual = _tensor_numpy(view.get_root_velocities())
-        if not np.allclose(actual, expected, rtol=1e-6, atol=1e-6):
+        self.robot.write_root_com_velocity_to_sim(write_vel, env_ids=ids_sim)
+        actual_t = view.get_root_velocities().detach()
+        if not bool(self.torch.allclose(actual_t, expected_t, rtol=1e-6, atol=1e-6)):
             raise RuntimeError("native root velocity delta readback/isolation failure")
         self.robot.update(0.0)
         # ArticulationData may retain body caches at the same timestamp. A
@@ -979,7 +1134,7 @@ def _dispatch(ctx: _WorkerContext, protocol: Any, cmd: str, payload: Any) -> tup
     if cmd == protocol.CMD_VELOCITY_DELTA:
         return protocol.CMD_READY, ctx.velocity_delta(payload)
     if cmd == protocol.CMD_REFRESH:
-        ctx.refresh_state_slots()
+        ctx.refresh_state_slots(update_kinematics=True)
         return protocol.CMD_READY, None
     if cmd == protocol.CMD_GET_META:
         return protocol.CMD_META, ctx.get_meta()

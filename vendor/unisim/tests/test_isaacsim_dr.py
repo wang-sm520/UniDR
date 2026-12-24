@@ -238,3 +238,64 @@ def test_kick_only_changes_selected_world_linear_velocities():
     ctx.robot.write_joint_state_to_sim.assert_not_called()
     ctx.robot.write_root_pose_to_sim.assert_not_called()
     ctx.robot.update.assert_called_once_with(0.0)
+
+
+def test_single_term_dr_skips_untouched_native_getters():
+    ctx, view = context()
+    dr = NativeDR(ctx, geoms(), [2, 1])
+    view.get_masses = Mock(side_effect=AssertionError("unexpected mass read"))
+    view.get_coms = Mock(side_effect=AssertionError("unexpected com read"))
+    view.get_inertias = Mock(side_effect=AssertionError("unexpected inertia read"))
+    view.get_material_properties = Mock(side_effect=AssertionError("unexpected material read"))
+    view.get_dof_dampings = Mock(side_effect=AssertionError("unexpected kd read"))
+    new_kp = dr.defaults["kp"][[1]] + 5.0
+    dr.apply(np.array([1]), {"kp": new_kp})
+    np.testing.assert_allclose(view.stiffness[1, ctx.native_joint_for_contract], new_kp[0])
+    np.testing.assert_array_equal(
+        view.stiffness[[0, 2]][:, ctx.native_joint_for_contract], dr.defaults["kp"][[0, 2]]
+    )
+
+
+def test_kp_readback_failure_raises_without_poisoning_shadow():
+    ctx, view = context()
+    dr = NativeDR(ctx, geoms(), [2, 1])
+    ctx.robot.write_joint_stiffness_to_sim = Mock()  # ignored write
+    with pytest.raises(RuntimeError, match="kp write/readback"):
+        dr.apply(np.array([0]), {"kp": dr.defaults["kp"][[0]] + 3.0})
+    np.testing.assert_array_equal(dr._shadow_kp_t.numpy(), view.stiffness)
+
+
+def test_row_scoped_refresh_state_slots_preserves_untouched_rows():
+    ctx = _WorkerContext(protocol)
+    ctx.num_envs, ctx.num_bodies, ctx.num_dof = 3, 2, 2
+    ctx.torch, ctx.device = torch, "cpu"
+    ctx.env_origins = np.array(
+        [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [4.0, 0.0, 0.0]], dtype=np.float32
+    )
+    ctx.native_joint_for_contract = np.array([1, 0], dtype=np.int64)
+    ctx.native_body_for_contract = np.array([1, 0], dtype=np.int64)
+    root = np.arange(39, dtype=np.float32).reshape(3, 13)
+    body = np.arange(78, dtype=np.float32).reshape(3, 2, 13)
+    jpos = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], dtype=np.float32)
+    jvel = np.array([[10.0, 20.0], [30.0, 40.0], [50.0, 60.0]], dtype=np.float32)
+    ctx.robot = SimpleNamespace(
+        data=SimpleNamespace(
+            root_link_state_w=torch.from_numpy(root.copy()),
+            joint_pos=torch.from_numpy(jpos.copy()),
+            joint_vel=torch.from_numpy(jvel.copy()),
+            body_link_state_w=torch.from_numpy(body.copy()),
+        )
+    )
+    ctx.slots = {
+        name: np.full(shape, -99.0, dtype=np.float32)
+        for name, shape in protocol.slot_shapes(3, 2, 2).items()
+    }
+    ctx.refresh_state_slots(rows=np.array([1], dtype=np.int64))
+    np.testing.assert_array_equal(ctx.slots["root_state"][[0, 2]], -99.0)
+    np.testing.assert_array_equal(ctx.slots["dof_state"][[0, 2]], -99.0)
+    np.testing.assert_array_equal(ctx.slots["body_state"][[0, 2]], -99.0)
+    expected_root_1 = root[1].copy()
+    expected_root_1[:3] -= ctx.env_origins[1]
+    np.testing.assert_array_equal(ctx.slots["root_state"][1], expected_root_1)
+    np.testing.assert_array_equal(ctx.slots["dof_state"][1, :, 0], [4.0, 3.0])
+    np.testing.assert_array_equal(ctx.slots["dof_state"][1, :, 1], [40.0, 30.0])
