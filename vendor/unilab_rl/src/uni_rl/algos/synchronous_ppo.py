@@ -27,6 +27,11 @@ class CentralVecEnv(RslRlVecEnvWrapper):
     def _obs_to_tensordict(self, obs: dict[str, Any], info=None) -> TensorDict:
         result = super()._obs_to_tensordict(obs, info)
         for key, value in obs.items():
+            if key == "critic":
+                continue
+            if key == "obs":
+                result["obs"] = result["actor"]
+                continue
             tensor = torch.as_tensor(value, device=self.device)
             if key in result:
                 _require(torch.equal(result[key], tensor), "reserved observation group collision")

@@ -16,7 +16,9 @@ import traceback
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+from multiprocessing import resource_tracker
 from multiprocessing.connection import Connection
+from multiprocessing.shared_memory import SharedMemory
 from types import SimpleNamespace
 from typing import Any, Protocol, runtime_checkable
 
@@ -80,8 +82,121 @@ def _state_payload(state: EnvStateProtocol) -> _State:
     )
 
 
+@dataclass
+class _ShmStepAck:
+    has_final: bool
+    info: dict[str, Any]
+    timing: dict[str, float]
+
+
+@dataclass
+class _ShmSlotViews:
+    actions: np.ndarray
+    obs: dict[str, np.ndarray]
+    final_obs: dict[str, np.ndarray]
+    reward: np.ndarray
+    terminated: np.ndarray
+    truncated: np.ndarray
+
+
+def _align64(offset: int) -> int:
+    return (offset + 63) & ~63
+
+
+def _build_shm_layout(
+    num_envs: int,
+    obs_groups_spec: dict[str, int],
+    action_shape: tuple[int, ...],
+) -> tuple[int, dict[str, tuple[int, tuple[int, ...], str]]]:
+    layout: dict[str, tuple[int, tuple[int, ...], str]] = {}
+    offset = 0
+
+    def add(name: str, shape: tuple[int, ...], dtype_str: str) -> None:
+        nonlocal offset
+        offset = _align64(offset)
+        nbytes = int(np.prod(shape)) * np.dtype(dtype_str).itemsize
+        layout[name] = (offset, shape, dtype_str)
+        offset += nbytes
+
+    add("actions", (num_envs, *action_shape), "float32")
+    for key in sorted(obs_groups_spec):
+        add(f"obs:{key}", (num_envs, int(obs_groups_spec[key])), "float32")
+    for key in sorted(obs_groups_spec):
+        add(f"final:{key}", (num_envs, int(obs_groups_spec[key])), "float32")
+    add("reward", (num_envs,), "float32")
+    add("terminated", (num_envs,), "bool")
+    add("truncated", (num_envs,), "bool")
+    return max(_align64(offset), 64), layout
+
+
+def _bind_shm_views(
+    buf: memoryview,
+    layout: dict[str, tuple[int, tuple[int, ...], str]],
+    obs_keys: Sequence[str],
+) -> _ShmSlotViews:
+    def view(name: str) -> np.ndarray:
+        offset, shape, dtype_str = layout[name]
+        return np.ndarray(shape, dtype=np.dtype(dtype_str), buffer=buf, offset=offset)
+
+    return _ShmSlotViews(
+        actions=view("actions"),
+        obs={key: view(f"obs:{key}") for key in obs_keys},
+        final_obs={key: view(f"final:{key}") for key in obs_keys},
+        reward=view("reward"),
+        terminated=view("terminated"),
+        truncated=view("truncated"),
+    )
+
+
+def _can_pack_shm(
+    state: EnvStateProtocol,
+    obs_groups_spec: dict[str, int],
+    num_envs: int,
+) -> bool:
+    obs = state.obs
+    if not isinstance(obs, dict) or obs.keys() != obs_groups_spec.keys():
+        return False
+    for key, dim in obs_groups_spec.items():
+        arr = obs[key]
+        if (
+            not isinstance(arr, np.ndarray)
+            or arr.shape != (num_envs, dim)
+            or arr.dtype != np.float32
+        ):
+            return False
+    if (
+        not isinstance(state.reward, np.ndarray)
+        or state.reward.shape != (num_envs,)
+        or state.reward.dtype != np.float32
+    ):
+        return False
+    for flags in (state.terminated, state.truncated):
+        if (
+            not isinstance(flags, np.ndarray)
+            or flags.shape != (num_envs,)
+            or flags.dtype != np.bool_
+        ):
+            return False
+    final = state.final_observation
+    if final is not None:
+        if not isinstance(final, dict) or final.keys() != obs_groups_spec.keys():
+            return False
+        for key, dim in obs_groups_spec.items():
+            arr = final[key]
+            if (
+                not isinstance(arr, np.ndarray)
+                or arr.shape != (num_envs, dim)
+                or arr.dtype != np.float32
+            ):
+                return False
+    return True
+
+
 def _worker(conn: Connection, source: SourceSpec) -> None:
     env: EnvProtocol | None = None
+    shm_handle: SharedMemory | None = None
+    shm_views: _ShmSlotViews | None = None
+    obs_groups_spec: dict[str, int] = {}
     seq = 0
     try:
         if sys.platform == "linux":
@@ -90,9 +205,24 @@ def _worker(conn: Connection, source: SourceSpec) -> None:
         override = dict(source.env_cfg_override or {})
         apply_training_seed(int(override.get("seed", 0)), cuda=False)
         env = source.factory(source.num_envs, override or None)
-        conn.send((source.source_id, seq, "ok", _metadata(env)))
+        meta = _metadata(env)
+        obs_groups_spec = dict(meta["obs_groups_spec"])
+        conn.send((source.source_id, seq, "ok", meta))
         while True:
             incoming, operation, payload = conn.recv()
+            if operation == "attach_shm" and incoming == 0 and seq == 0:
+                shm_handle = SharedMemory(name=payload["name"], create=False)
+                try:
+                    # Parent exclusively owns unlinking this segment in close().
+                    resource_tracker.unregister(shm_handle._name, "shared_memory")  # type: ignore[attr-defined]
+                except Exception:
+                    pass
+                assert shm_handle.buf is not None
+                shm_views = _bind_shm_views(
+                    shm_handle.buf, payload["layout"], tuple(sorted(obs_groups_spec))
+                )
+                conn.send((source.source_id, 0, "ok", None))
+                continue
             if incoming != seq + 1:
                 raise RuntimeError(f"expected request {seq + 1}, got {incoming}")
             seq = incoming
@@ -101,11 +231,31 @@ def _worker(conn: Connection, source: SourceSpec) -> None:
             if operation == "init_state":
                 result: Any = _state_payload(env.init_state())
             elif operation == "step":
+                actions = (
+                    shm_views.actions if (payload is None and shm_views is not None) else payload
+                )
                 started = time.perf_counter()
-                state = env.step(payload)
+                state = env.step(actions)
                 elapsed = time.perf_counter() - started
-                result = _state_payload(state)
-                result.timing = {"env_step_seconds": elapsed}
+                if shm_views is not None and _can_pack_shm(state, obs_groups_spec, source.num_envs):
+                    for key, value in state.obs.items():
+                        np.copyto(shm_views.obs[key], value)
+                    np.copyto(shm_views.reward, state.reward)
+                    np.copyto(shm_views.terminated, state.terminated)
+                    np.copyto(shm_views.truncated, state.truncated)
+                    has_final = state.final_observation is not None
+                    if has_final:
+                        assert state.final_observation is not None
+                        for key, value in state.final_observation.items():
+                            np.copyto(shm_views.final_obs[key], value)
+                    result = _ShmStepAck(
+                        has_final=has_final,
+                        info=state.info,
+                        timing={"env_step_seconds": elapsed},
+                    )
+                else:
+                    result = _state_payload(state)
+                    result.timing = {"env_step_seconds": elapsed}
             elif operation == "reset":
                 result = (
                     env.reset(payload)
@@ -137,6 +287,12 @@ def _worker(conn: Connection, source: SourceSpec) -> None:
         except (EOFError, OSError):
             pass
     finally:
+        shm_views = None
+        if shm_handle is not None:
+            try:
+                shm_handle.close()
+            except Exception:
+                pass
         try:
             if env is not None:
                 env.close()
@@ -211,6 +367,8 @@ class SynchronousEnv:
         self._closed = self._inflight = False
         self._connections: list[Connection] = []
         self._processes: list[Any] = []
+        self._shm_handles: list[SharedMemory] = []
+        self._shm_views: list[_ShmSlotViews] = []
         self._requests: dict[int, Future] = {}
         self._pool = ThreadPoolExecutor(max_workers=len(sources))
         self.play_capabilities = SimpleNamespace(supports_physics_state_playback=False)
@@ -261,6 +419,20 @@ class SynchronousEnv:
                 raise ValueError(
                     "episode duration and control timestep must be finite and positive"
                 )
+            # Allocate parent-owned POSIX shared memory per source so step()
+            # transfers actions/obs/final_obs/rewards without pipe pickling.
+            obs_keys = tuple(sorted(self.obs_groups_spec))
+            attach_payloads: list[dict[str, Any]] = []
+            for source in self.sources:
+                total_bytes, layout = _build_shm_layout(
+                    source.num_envs, self.obs_groups_spec, self.action_space.shape
+                )
+                handle = SharedMemory(create=True, size=total_bytes)
+                self._shm_handles.append(handle)
+                assert handle.buf is not None
+                self._shm_views.append(_bind_shm_views(handle.buf, layout, obs_keys))
+                attach_payloads.append({"name": handle.name, "layout": layout})
+            self._exchange("attach_shm", attach_payloads, startup_timeout_s)
         except BaseException:
             self.close()
             raise
@@ -283,7 +455,7 @@ class SynchronousEnv:
         try:
             self._requests = {}
             for index, payload in zip(selected, payloads, strict=True):
-                if operation is not None:
+                if operation is not None and operation != "attach_shm":
                     self._sequences[index] += 1
                 self._requests[index] = self._pool.submit(
                     _timed_receive,
@@ -316,7 +488,10 @@ class SynchronousEnv:
                 response_times.append((started, ready))
             if operation == "step":
                 barrier = max(ready for _, ready in response_times)
-                for value, (started, ready) in zip(values, response_times, strict=True):
+                unpacked: list[Any] = []
+                for index, value, (started, ready) in zip(
+                    selected, values, response_times, strict=True
+                ):
                     if not isinstance(value.timing, dict) or set(value.timing) != {
                         "env_step_seconds"
                     }:
@@ -325,6 +500,22 @@ class SynchronousEnv:
                         request_response_seconds=ready - started,
                         barrier_wait_seconds=barrier - ready,
                     )
+                    if isinstance(value, _ShmStepAck):
+                        views = self._shm_views[index]
+                        unpacked.append(
+                            _State(
+                                obs=views.obs,
+                                reward=views.reward,
+                                terminated=views.terminated,
+                                truncated=views.truncated,
+                                info=value.info,
+                                final_observation=views.final_obs if value.has_final else None,
+                                timing=value.timing,
+                            )
+                        )
+                    else:
+                        unpacked.append(value)
+                values = unpacked
             return values
         except BaseException:
             self.close()
@@ -446,26 +637,42 @@ class SynchronousEnv:
             raise ValueError("selected sources must be a nonempty ordered subset")
         for index in indices:
             source = self.sources[index]
+            action_arr = actions[source.source_id]
             self._array(
-                actions[source.source_id],
+                action_arr,
                 (source.num_envs, *self.action_space.shape),
                 np.float32,
                 f"{source.source_id}/actions",
             )
-        values = self._exchange("step", list(actions.values()), self.timeout_s, indices=indices)
+            np.copyto(self._shm_views[index].actions, action_arr)
+        values = self._exchange("step", [None] * len(indices), self.timeout_s, indices=indices)
         try:
             for index, state in zip(indices, values, strict=True):
                 self._validate_state(self.sources[index], state, transition=True)
-            result = dict(zip(actions, values, strict=True))
-            obs = {key: value.copy() for key, value in self.state.obs.items()}
+            raw_result = dict(zip(actions, values, strict=True))
+            full_step = len(indices) == len(self.sources)
+            if full_step:
+                obs = {
+                    key: np.empty((self.num_envs, dim), np.float32)
+                    for key, dim in self.obs_groups_spec.items()
+                }
+            else:
+                obs = {key: value.copy() for key, value in self.state.obs.items()}
             rewards = np.zeros(self.num_envs, np.float32)
             terminated, truncated = np.zeros(self.num_envs, bool), np.zeros(self.num_envs, bool)
-            final = (
-                {key: value.copy() for key, value in obs.items()}
-                if any(state.final_observation is not None for state in values)
-                else None
-            )
-            for key, state in result.items():
+            any_final = any(state.final_observation is not None for state in values)
+            if any_final:
+                if full_step:
+                    final: dict[str, np.ndarray] | None = {
+                        key: np.empty((self.num_envs, dim), np.float32)
+                        for key, dim in self.obs_groups_spec.items()
+                    }
+                else:
+                    final = {key: value.copy() for key, value in obs.items()}
+            else:
+                final = None
+            detached_result: dict[str, _State] = {}
+            for key, state in raw_result.items():
                 span = self.source_slices[key]
                 for group in obs:
                     obs[group][span] = state.obs[group]
@@ -473,21 +680,36 @@ class SynchronousEnv:
                         final[group][span] = (state.final_observation or state.obs)[group]
                 rewards[span] = state.reward
                 terminated[span], truncated[span] = state.terminated, state.truncated
+                # Return detached slices of the newly allocated aggregate arrays
+                # so callers never hold live shared-memory views across steps.
+                detached_result[key] = _State(
+                    obs={group: obs[group][span] for group in obs},
+                    reward=rewards[span],
+                    terminated=terminated[span],
+                    truncated=truncated[span],
+                    info=state.info,
+                    final_observation=(
+                        {group: final[group][span] for group in final}
+                        if (final is not None and state.final_observation is not None)
+                        else None
+                    ),
+                    timing=state.timing,
+                )
             self.state = _State(
                 obs,
                 rewards,
                 terminated,
                 truncated,
                 {
-                    "active_sources": tuple(result),
-                    "source_logs": {key: state.info for key, state in result.items()},
+                    "active_sources": tuple(detached_result),
+                    "source_logs": {key: state.info for key, state in detached_result.items()},
                     "source_timings": {
-                        key: dict(state.timing or {}) for key, state in result.items()
+                        key: dict(state.timing or {}) for key, state in detached_result.items()
                     },
                 },
                 final,
             )
-            return result
+            return detached_result
         except BaseException:
             self.close()
             raise
@@ -626,6 +848,19 @@ class SynchronousEnv:
         self._pool.shutdown(wait=True, cancel_futures=True)
         for process in self._processes:
             process.close()
+        self._shm_views = []
+        handles, self._shm_handles = self._shm_handles, []
+        for handle in handles:
+            try:
+                handle.close()
+            except Exception:
+                pass
+            try:
+                handle.unlink()
+            except FileNotFoundError:
+                pass
+            except Exception:
+                pass
 
     def __enter__(self) -> SynchronousEnv:
         return self

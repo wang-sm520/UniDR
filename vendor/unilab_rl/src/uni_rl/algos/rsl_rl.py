@@ -254,9 +254,13 @@ class RslRlVecEnvWrapper:
     ) -> TensorDict:
         del info
         actor_obs = to_torch(obs["obs"], self.device)
+        if self.policy_obs_mode == "actor" or all(k in ("obs", "critic") for k in obs):
+            policy_obs = actor_obs
+        else:
+            policy_obs = self._policy_obs(obs)
         td_dict: dict[str, torch.Tensor] = {
             "actor": actor_obs,
-            "policy": self._policy_obs(obs),
+            "policy": policy_obs,
         }
         if "critic" in obs:
             td_dict["critic"] = to_torch(obs["critic"], self.device)
