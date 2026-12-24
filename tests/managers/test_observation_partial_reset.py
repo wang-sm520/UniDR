@@ -15,11 +15,21 @@ group has no delay/history terms. These tests pin that contract:
 
 from __future__ import annotations
 
+import ast
+from dataclasses import dataclass
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from unilab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
-from unilab.managers._noise import UniformNoiseCfg
+from unilab.managers._noise import (
+    ConstantNoiseCfg,
+    NoiseModel,
+    NoiseModelCfg,
+    NoiseModelWithAdditiveBiasCfg,
+    UniformNoiseCfg,
+)
 
 from .conftest import FakeEnv
 
@@ -225,3 +235,107 @@ def test_partial_reset_temporal_group_is_row_scoped_for_history_lags_and_nan() -
         manager._group_obs_term_delay_buffer["policy"]["delayed"].peek()[keep_ids],
         delay_before[keep_ids],
     )
+
+
+class _ConstantReturnNoiseModel(NoiseModel):
+    def __call__(self, data: np.ndarray) -> np.ndarray:
+        return np.full_like(data, 7.0)
+
+
+@dataclass(kw_only=True)
+class _ConstantReturnNoiseModelCfg(NoiseModelCfg, class_type=_ConstantReturnNoiseModel):
+    pass
+
+
+def test_partial_reset_non_temporal_custom_noise_model_subclass_calls_dunder_call() -> None:
+    env = FakeEnv(seed=17)
+    cfg = {
+        "policy": ObservationGroupCfg(
+            terms={
+                "state": ObservationTermCfg(
+                    func=lambda e: e.obs,
+                    noise=_ConstantReturnNoiseModelCfg(noise_cfg=ConstantNoiseCfg(bias=0.0)),
+                )
+            },
+            enable_corruption=True,
+        ),
+    }
+    manager = ObservationManager(cfg, env)
+    full = manager.compute(update_history=True)["policy"]
+    np.testing.assert_array_equal(full, np.full_like(full, 7.0))
+
+    ids = np.array([0, 2], dtype=np.int32)
+    rows = manager.compute(update_history=True, env_ids=ids)["policy"]
+    assert rows.shape == (len(ids), env.obs.shape[1])
+    np.testing.assert_array_equal(rows, np.full_like(rows, 7.0))
+
+
+def test_partial_reset_non_temporal_uninitialized_additive_bias_falls_back_to_call() -> None:
+    env = FakeEnv(seed=19)
+    cfg = {
+        "policy": ObservationGroupCfg(
+            terms={
+                "state": ObservationTermCfg(
+                    func=lambda e: np.zeros((e.num_envs, 2), dtype=np.float32),
+                    noise=NoiseModelWithAdditiveBiasCfg(
+                        noise_cfg=ConstantNoiseCfg(bias=0.0),
+                        bias_noise_cfg=UniformNoiseCfg(n_min=1.0, n_max=5.0),
+                    ),
+                )
+            },
+            enable_corruption=True,
+        ),
+    }
+    # Before full-batch initialization, partial reset routes through mod(obs),
+    # raising ValueError on batch mismatch rather than RuntimeError from apply_rows.
+    manager = ObservationManager(cfg, env)
+    with pytest.raises(ValueError):
+        manager.compute(update_history=True, env_ids=np.array([0, 2], dtype=np.int32))
+
+    # Full-sized env_ids on first call initializes via mod(obs) cleanly.
+    all_ids = np.arange(env.num_envs, dtype=np.int32)
+    init_rows = manager.compute(update_history=True, env_ids=all_ids)["policy"]
+    assert init_rows.shape == (env.num_envs, 2)
+
+    # Once initialized, partial reset uses apply_rows with the exact per-env bias.
+    subset = np.array([1, 3], dtype=np.int32)
+    sub_rows = manager.compute(update_history=True, env_ids=subset)["policy"]
+    np.testing.assert_array_equal(sub_rows, init_rows[subset])
+
+
+def test_partial_reset_temporal_custom_noise_model_subclass_falls_back_to_full_batch() -> None:
+    env = FakeEnv(seed=23)
+    cfg = {
+        "policy": ObservationGroupCfg(
+            terms={
+                "hist": ObservationTermCfg(
+                    func=lambda e: e.obs,
+                    history_length=2,
+                    noise=_ConstantReturnNoiseModelCfg(noise_cfg=ConstantNoiseCfg(bias=0.0)),
+                )
+            },
+            enable_corruption=True,
+        ),
+    }
+    manager = ObservationManager(cfg, env)
+    manager.compute(update_history=True)
+    rows = manager.compute(update_history=True, env_ids=np.array([1], dtype=np.int32))["policy"]
+    assert rows.shape == (1, 2 * env.obs.shape[1])
+    np.testing.assert_array_equal(rows, np.full_like(rows, 7.0))
+
+
+def test_managers_package_has_no_torch_imports() -> None:
+    """ADR-0006 static gate: src/unilab/managers must stay pure NumPy (zero torch imports)."""
+    managers_dir = Path(__file__).resolve().parents[2] / "src" / "unilab" / "managers"
+    violations: list[str] = []
+    for py_file in sorted(managers_dir.rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "torch" or alias.name.startswith("torch."):
+                        violations.append(f"{py_file.name}:{node.lineno}: import {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module == "torch" or node.module.startswith("torch."):
+                    violations.append(f"{py_file.name}:{node.lineno}: from {node.module}")
+    assert not violations, f"ADR-0006 torch import violations: {violations}"

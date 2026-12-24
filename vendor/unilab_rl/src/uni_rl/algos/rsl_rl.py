@@ -252,6 +252,12 @@ class RslRlVecEnvWrapper:
         obs: dict[str, Any],
         info: dict[str, Any] | None = None,
     ) -> TensorDict:
+        """Convert NumPy observations to a device TensorDict.
+
+        In single-actor-group mode ``"policy"`` aliases ``"actor"`` on device
+        (matching ``quota_ppo.source_observations``) to avoid a duplicate H2D
+        copy; callers must treat both entries as read-only.
+        """
         del info
         actor_obs = to_torch(obs["obs"], self.device)
         if self.policy_obs_mode == "actor" or all(k in ("obs", "critic") for k in obs):

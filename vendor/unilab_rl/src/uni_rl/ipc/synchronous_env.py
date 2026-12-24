@@ -13,6 +13,7 @@ import signal
 import sys
 import time
 import traceback
+import warnings
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -215,8 +216,12 @@ def _worker(conn: Connection, source: SourceSpec) -> None:
                 try:
                     # Parent exclusively owns unlinking this segment in close().
                     resource_tracker.unregister(shm_handle._name, "shared_memory")  # type: ignore[attr-defined]
-                except Exception:
-                    pass
+                except Exception as exc:
+                    warnings.warn(
+                        f"failed to unregister worker shared memory from resource_tracker: {exc}",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
                 assert shm_handle.buf is not None
                 shm_views = _bind_shm_views(
                     shm_handle.buf, payload["layout"], tuple(sorted(obs_groups_spec))
@@ -618,8 +623,11 @@ class SynchronousEnv:
     def step_selected(self, actions: Mapping[str, np.ndarray]) -> dict[str, _State]:
         """Advance only the declared full source pools, in canonical source order.
 
-        Returned states are the sole new transitions. The aggregate state caches
-        all observations but has zero reward/flags outside ``active_sources``;
+        Returned states are the sole new transitions. Returned arrays are
+        detached from worker shared memory but slice ``self.state`` directly,
+        so callers must not mutate them in place or hold views across a
+        subsequent ``reset()``/``step()``. The aggregate state caches all
+        observations but has zero reward/flags outside ``active_sources``;
         those inactive slots are not samples and must never enter storage.
         """
         if self._closed:

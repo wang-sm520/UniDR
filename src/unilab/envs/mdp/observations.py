@@ -139,9 +139,11 @@ def projected_gravity(
     asset = cast("Entity", env.scene[asset_cfg.name])
     if asset_cfg.body_names is not None:
         body_ids = asset_cfg.body_ids
-        if isinstance(body_ids, (list, tuple, np.ndarray)) and len(body_ids) == 1:
-            q = asset.data.body_link_quat_w[:, int(body_ids[0]), :]
-            return _quat_apply_inverse_2d(q, asset.data.gravity_vec_w)
+        if isinstance(body_ids, (list, tuple, np.ndarray)):
+            body_ids_arr = np.asarray(body_ids)
+            if body_ids_arr.size == 1:
+                q = asset.data.body_link_quat_w[:, int(body_ids_arr.flat[0]), :]
+                return _quat_apply_inverse_2d(q, asset.data.gravity_vec_w)
         body_quat_w = asset.data.body_link_quat_w[:, body_ids, :]
         if body_quat_w.shape != (env.num_envs, 1, 4):
             raise ValueError(

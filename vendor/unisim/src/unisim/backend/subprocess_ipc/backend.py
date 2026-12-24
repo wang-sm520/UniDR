@@ -1513,6 +1513,7 @@ class MjcfSubprocessBackend(SimBackend):
         return ids, is_identity
 
     def _selected_body_state(self, body_ids: np.ndarray) -> np.ndarray:
+        """Return body state; identity ``body_ids`` returns a read-only shm view."""
         ids, is_identity = self._validated_body_ids(body_ids)
         slot = self._body_slot()
         return slot if is_identity else slot[:, ids, :]

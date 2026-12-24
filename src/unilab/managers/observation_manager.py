@@ -25,6 +25,18 @@ if TYPE_CHECKING:
     from unilab.managers._types import ManagerBasedRlEnv
 
 
+def _is_row_safe_noise_model(mod: noise_model.NoiseModel) -> bool:
+    """True when ``mod.apply_rows(obs, env_ids)`` matches full-batch semantics.
+
+    Custom ``NoiseModel`` subclasses may override ``__call__``, and an
+    uninitialized ``NoiseModelWithAdditiveBias`` has not sampled its per-env
+    bias yet; both must route through ``mod(obs)`` instead of ``apply_rows``.
+    """
+    return type(mod) is noise_model.NoiseModel or (
+        type(mod) is noise_model.NoiseModelWithAdditiveBias and mod._bias_initialized
+    )
+
+
 @dataclass
 class ObservationTermCfg(ManagerTermBaseCfg):
     """Configuration for an observation term.
@@ -437,14 +449,7 @@ class ObservationManager(ManagerBase):
                 row_scoped = (
                     all(buf.is_initialized for buf in delay_bufs.values())
                     and all(buf.is_initialized for buf in hist_bufs.values())
-                    and all(
-                        type(mod) is noise_model.NoiseModel
-                        or (
-                            type(mod) is noise_model.NoiseModelWithAdditiveBias
-                            and mod._bias_initialized
-                        )
-                        for mod in noise_mods.values()
-                    )
+                    and all(_is_row_safe_noise_model(mod) for mod in noise_mods.values())
                 )
 
         # Direct-into-output fast path for 2-D concatenated groups: writes each
@@ -492,7 +497,7 @@ class ObservationManager(ManagerBase):
             elif isinstance(term_cfg.noise, noise_cfg.NoiseModelCfg):
                 # NoiseModel.__call__ / apply_rows likewise returns a new array.
                 mod = self._group_obs_class_instances[group_name][term_name]
-                if row_scoped and env_ids is not None:
+                if row_scoped and env_ids is not None and _is_row_safe_noise_model(mod):
                     obs = mod.apply_rows(obs, env_ids)
                 else:
                     obs = mod(obs)
