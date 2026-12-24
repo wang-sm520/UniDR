@@ -607,8 +607,41 @@ def reward_motion_body_ang_vel_kernel(
         out[env_idx] = np.exp(error / denominator)
 
 
+@njit(cache=True, nogil=True, parallel=True)
+def ref_root_ori_future_b_kernel(
+    time_steps: np.ndarray,
+    ref_quat_table: np.ndarray,
+    robot_body_quat_w: np.ndarray,
+    root_body_idx: int,
+    out: np.ndarray,
+) -> None:
+    """Compute future reference body orientation in the current robot body frame."""
+    num_steps = ref_quat_table.shape[1]
+    for env_idx in prange(time_steps.shape[0]):
+        t = time_steps[env_idx]
+        rw = robot_body_quat_w[env_idx, root_body_idx, 0]
+        rx = -robot_body_quat_w[env_idx, root_body_idx, 1]
+        ry = -robot_body_quat_w[env_idx, root_body_idx, 2]
+        rz = -robot_body_quat_w[env_idx, root_body_idx, 3]
+        for step_idx in range(num_steps):
+            fw = ref_quat_table[t, step_idx, 0]
+            fx = ref_quat_table[t, step_idx, 1]
+            fy = ref_quat_table[t, step_idx, 2]
+            fz = ref_quat_table[t, step_idx, 3]
+            w, x, y, z = _quat_mul_components(rw, rx, ry, rz, fw, fx, fy, fz)
+            r00, r01, r10, r11, r20, r21 = _quat_to_rot6d_components(w, x, y, z)
+            base = step_idx * 6
+            out[env_idx, base] = r00
+            out[env_idx, base + 1] = r01
+            out[env_idx, base + 2] = r10
+            out[env_idx, base + 3] = r11
+            out[env_idx, base + 4] = r20
+            out[env_idx, base + 5] = r21
+
+
 __all__ = [
     "configure_motion_kernel_runtime",
+    "ref_root_ori_future_b_kernel",
     "reward_motion_body_ang_vel_kernel",
     "reward_motion_body_lin_vel_kernel",
     "reward_motion_body_ori_kernel",

@@ -19,6 +19,7 @@ from unilab.utils.rotation import (
     np_quat_mul_batched,
 )
 
+from .kernels import configure_motion_kernel_runtime, ref_root_ori_future_b_kernel
 from .manager_terms import _command
 
 if TYPE_CHECKING:
@@ -80,8 +81,43 @@ class _FutureReference(ManagerTermBase):
                 "Future-reference observations require one motion frame per control step"
             )
         self._steps = np.asarray(steps, dtype=np.int64)
+        self._cached_motion: object | None = None
+        self._all_frames_table: np.ndarray | None = None
+
+    def _get_all_frames_table(self) -> np.ndarray | None:
+        """Build a per-frame clamped future-index table if clips partition [0, T)."""
+        motion = self.command.motion
+        if motion is self._cached_motion:
+            return self._all_frames_table
+        self._cached_motion = motion
+        offsets = np.asarray(motion.clip_offsets, dtype=np.int64)
+        ends = np.asarray(motion.clip_end_frames, dtype=np.int64)
+        total = int(motion.joint_pos.shape[0])
+        if (
+            offsets.ndim == 1
+            and ends.ndim == 1
+            and offsets.size > 0
+            and offsets.size == ends.size
+            and offsets[0] == 0
+            and ends[-1] == total - 1
+            and np.all(ends >= offsets)
+            and np.all(offsets[1:] == ends[:-1] + 1)
+        ):
+            all_t = np.arange(total, dtype=np.int64)
+            clip_ids = np.searchsorted(offsets, all_t, side="right") - 1
+            self._all_frames_table = np.clip(
+                all_t[:, None] + self._steps[None, :],
+                offsets[clip_ids, None],
+                ends[clip_ids, None],
+            )
+        else:
+            self._all_frames_table = None
+        return self._all_frames_table
 
     def _frames(self) -> np.ndarray:
+        table = self._get_all_frames_table()
+        if table is not None:
+            return table[self.command.time_steps]
         command = self.command
         clip_ids = command.sampler.current_clip_indices
         return np.clip(
@@ -94,6 +130,25 @@ class _FutureReference(ManagerTermBase):
 class ref_joint_pos_future(_FutureReference):
     """Absolute reference joint angles, with windows clamped to the active clip."""
 
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self._table_motion: object | None = None
+        self._joint_pos_table: np.ndarray | None = None
+
+    def _get_table(self) -> np.ndarray | None:
+        motion = self.command.motion
+        if motion is self._table_motion:
+            return self._joint_pos_table
+        self._table_motion = motion
+        all_frames = self._get_all_frames_table()
+        if all_frames is None:
+            self._joint_pos_table = None
+        else:
+            self._joint_pos_table = np.ascontiguousarray(
+                motion.joint_pos[all_frames].reshape(all_frames.shape[0], -1)
+            )
+        return self._joint_pos_table
+
     def __call__(
         self,
         env: ManagerBasedRlEnv,
@@ -101,6 +156,9 @@ class ref_joint_pos_future(_FutureReference):
         future_steps: tuple[int, ...] | list[int] = FUTURE_STEPS,
     ) -> np.ndarray:
         del env, command_name, future_steps
+        table = self._get_table()
+        if table is not None:
+            return table[self.command.time_steps]
         return self.command.motion.joint_pos[self._frames()].reshape(self.num_envs, -1)
 
 
@@ -111,6 +169,26 @@ class ref_root_ori_future_b(_FutureReference):
     two matrix columns flattened by rows. MimicLite's first-two-rows layout is
     deliberately not used because existing UniLab deployment uses columns.
     """
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self._table_motion: object | None = None
+        self._ref_quat_table: np.ndarray | None = None
+        configure_motion_kernel_runtime()
+
+    def _get_ref_quats(self) -> np.ndarray | None:
+        motion = self.command.motion
+        if motion is self._table_motion:
+            return self._ref_quat_table
+        self._table_motion = motion
+        all_frames = self._get_all_frames_table()
+        if all_frames is None:
+            self._ref_quat_table = None
+        else:
+            self._ref_quat_table = np.ascontiguousarray(
+                motion.body_quat_w[all_frames, self._root_body_idx]
+            )
+        return self._ref_quat_table
 
     def __call__(
         self,
@@ -125,6 +203,21 @@ class ref_root_ori_future_b(_FutureReference):
                 f"ref_root_ori_future_b was bound to body_name {self._body_name!r}, got {body_name!r}"
             )
         command = self.command
+        ref_table = self._get_ref_quats()
+        if ref_table is not None:
+            robot_quats = command.robot_body_quat_w
+            out = np.empty(
+                (self.num_envs, ref_table.shape[1] * 6),
+                dtype=np.result_type(ref_table.dtype, robot_quats.dtype),
+            )
+            ref_root_ori_future_b_kernel(
+                command.time_steps,
+                ref_table,
+                robot_quats,
+                self._root_body_idx,
+                out,
+            )
+            return out
         reference = command.motion.body_quat_w[self._frames(), self._root_body_idx]
         robot_body = command.robot_body_quat_w[:, self._root_body_idx]
         robot_inverse = np_quat_conjugate_batched(robot_body)[:, None, :]
@@ -134,6 +227,31 @@ class ref_root_ori_future_b(_FutureReference):
 
 class ref_root_pos_future_local(_FutureReference):
     """Reference xy relative to t, absolute height, in the projected reference yaw."""
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self._table_motion: object | None = None
+        self._pos_table: np.ndarray | None = None
+
+    def _get_table(self) -> np.ndarray | None:
+        motion = self.command.motion
+        if motion is self._table_motion:
+            return self._pos_table
+        self._table_motion = motion
+        all_frames = self._get_all_frames_table()
+        if all_frames is None:
+            self._pos_table = None
+        else:
+            body = self._root_body_idx
+            current_pos = motion.body_pos_w[:, body].copy()
+            current_pos[:, 2] = 0.0
+            current_yaw = projected_yaw_quat(motion.body_quat_w[:, body])
+            displacement = motion.body_pos_w[all_frames, body] - current_pos[:, None, :]
+            local = np_quat_apply_inverse_batched(current_yaw[:, None, :], displacement)
+            self._pos_table = np.ascontiguousarray(
+                local.reshape(all_frames.shape[0], -1), dtype=np.float32
+            )
+        return self._pos_table
 
     def __call__(
         self,
@@ -147,6 +265,9 @@ class ref_root_pos_future_local(_FutureReference):
             raise ValueError(
                 f"ref_root_pos_future_local was bound to body_name {self._body_name!r}, got {body_name!r}"
             )
+        table = self._get_table()
+        if table is not None:
+            return table[self.command.time_steps]
         command = self.command
         motion = command.motion
         body = self._root_body_idx

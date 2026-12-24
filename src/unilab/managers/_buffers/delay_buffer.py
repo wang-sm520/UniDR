@@ -225,6 +225,22 @@ class DelayBuffer:
         """
         self._buffer.backfill(data, batch_ids)
 
+    def backfill_rows(self, row_data: np.ndarray, batch_ids: np.ndarray) -> None:
+        """Row-scoped backfill using an array shaped ``(len(batch_ids), ...)``."""
+        self._buffer.backfill_rows(row_data, batch_ids)
+
+    def peek_rows(self, batch_ids: np.ndarray) -> np.ndarray:
+        """Return delayed observations for ``batch_ids`` without advancing."""
+        if not self.is_initialized:
+            raise RuntimeError("Buffer not initialized. Call append() first.")
+        assert self._buffer._buffer is not None
+        ids = np.asarray(batch_ids)
+        pushes = np.maximum(self._buffer._num_pushes[ids], 1)
+        max_lag = np.minimum(pushes, self._buffer._max_len) - 1
+        valid_lags = np.maximum(np.minimum(self._current_lags[ids], max_lag), 0)
+        idx = np.remainder(self._buffer._pointer - valid_lags, self._buffer._max_len)
+        return self._buffer._buffer[idx, ids]
+
     def compute(self) -> np.ndarray:
         """Compute delayed observation for current step.
 

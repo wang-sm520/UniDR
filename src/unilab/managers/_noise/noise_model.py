@@ -37,6 +37,12 @@ class NoiseModel:
         assert self._noise_model_cfg.noise_cfg is not None
         return self._noise_model_cfg.noise_cfg.apply(data, rng=self._rng)
 
+    def apply_rows(self, data: np.ndarray, env_ids: np.ndarray) -> np.ndarray:
+        """Apply noise to a row-scoped subset of observations."""
+        del env_ids
+        assert self._noise_model_cfg.noise_cfg is not None
+        return self._noise_model_cfg.noise_cfg.apply(data, rng=self._rng)
+
 
 class NoiseModelWithAdditiveBias(NoiseModel):
     """Noise model with additional additive bias that is constant for the duration
@@ -95,3 +101,11 @@ class NoiseModelWithAdditiveBias(NoiseModel):
         self._initialize_bias_shape(data)
         noisy_data = super().__call__(data)
         return noisy_data + self._bias
+
+    @override
+    def apply_rows(self, data: np.ndarray, env_ids: np.ndarray) -> np.ndarray:
+        """Apply noise and per-env additive bias to reset rows only."""
+        if not self._bias_initialized:
+            raise RuntimeError("NoiseModelWithAdditiveBias must be initialized before apply_rows.")
+        noisy_data = super().apply_rows(data, env_ids)
+        return noisy_data + self._bias[env_ids]

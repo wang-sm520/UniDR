@@ -173,3 +173,55 @@ def test_partial_reset_nan_on_untouched_row_is_not_rechecked() -> None:
     rows = manager.compute(update_history=True, env_ids=np.array([0, 2], dtype=np.int32))
     assert rows["policy"].shape == (2, env.obs.shape[1])
     assert np.isfinite(rows["policy"]).all()
+
+
+def test_partial_reset_temporal_group_is_row_scoped_for_history_lags_and_nan() -> None:
+    def obs_fn(env: FakeEnv) -> np.ndarray:
+        out = env.obs.copy()
+        if getattr(env, "poison_untouched", False):
+            out[0, 0] = np.nan
+        return out
+
+    env = FakeEnv(seed=13)
+    env.poison_untouched = False
+    cfg = {
+        "policy": ObservationGroupCfg(
+            terms={
+                "hist": ObservationTermCfg(
+                    func=obs_fn,
+                    history_lags=[0, 1, 2, 4],
+                ),
+                "delayed": ObservationTermCfg(
+                    func=lambda e: e.obs,
+                    delay_min_lag=1,
+                    delay_max_lag=2,
+                ),
+            },
+            nan_policy="error",
+        ),
+    }
+    manager = ObservationManager(cfg, env)
+    for _ in range(5):
+        env.obs = env.obs + 1.0
+        manager.compute(update_history=True)
+
+    keep_ids = np.array([0, 2, 3], dtype=np.int32)
+    reset_ids = np.array([1], dtype=np.int32)
+    hist_before = manager._group_obs_term_history_buffer["policy"]["hist"].buffer.copy()
+    delay_before = manager._group_obs_term_delay_buffer["policy"]["delayed"].peek().copy()
+
+    manager.reset(reset_ids)
+    env.obs[1] = 42.0
+    env.poison_untouched = True
+    # Row-scoped temporal reset must backfill/check only reset_ids and ignore untouched row 0.
+    reset_out = manager.compute(update_history=True, env_ids=reset_ids)["policy"]
+    assert reset_out.shape == (1, 5 * env.obs.shape[1])
+    np.testing.assert_array_equal(reset_out, np.full_like(reset_out, 42.0))
+    np.testing.assert_array_equal(
+        manager._group_obs_term_history_buffer["policy"]["hist"].buffer[keep_ids],
+        hist_before[keep_ids],
+    )
+    np.testing.assert_array_equal(
+        manager._group_obs_term_delay_buffer["policy"]["delayed"].peek()[keep_ids],
+        delay_before[keep_ids],
+    )

@@ -421,14 +421,45 @@ class ObservationManager(ManagerBase):
             and group_cfg.nan_check_per_term
             and group_cfg.nan_policy == "error"
         )
-        # Reset path (issue #1259 R2): when no term in this group uses delay or
-        # history buffers, everything downstream of the term call is row
-        # independent, so only the reset rows are processed. Term calls stay
-        # full-batch (term funcs are contracted to return (num_envs, ...)), but
-        # noise is drawn for the reset rows only — issue #1349 removed the
-        # full-batch RNG-stream parity requirement.
-        row_scoped = env_ids is not None and not self._group_obs_temporal[group_name]
-        for term_name, term_cfg in obs_terms:
+        # Reset path (issue #1259 R2): process only the reset rows whenever all
+        # temporal buffers and built-in noise models in the group are already
+        # initialized. Term calls stay full-batch per ADR-0006, while downstream
+        # noise, clip, scale, backfill, history readout, concatenation, and NaN
+        # checks touch only the reset rows.
+        row_scoped = False
+        if env_ids is not None:
+            if not self._group_obs_temporal[group_name]:
+                row_scoped = True
+            else:
+                delay_bufs = self._group_obs_term_delay_buffer[group_name]
+                hist_bufs = self._group_obs_term_history_buffer[group_name]
+                noise_mods = self._group_obs_class_instances[group_name]
+                row_scoped = (
+                    all(buf.is_initialized for buf in delay_bufs.values())
+                    and all(buf.is_initialized for buf in hist_bufs.values())
+                    and all(
+                        type(mod) is noise_model.NoiseModel
+                        or (
+                            type(mod) is noise_model.NoiseModelWithAdditiveBias
+                            and mod._bias_initialized
+                        )
+                        for mod in noise_mods.values()
+                    )
+                )
+
+        # Direct-into-output fast path for 2-D concatenated groups: writes each
+        # term (including history lags) directly into the assembled array,
+        # avoiding full-buffer swapaxes copies and a final np.concatenate copy.
+        concat_layout = self._group_obs_2d_concat_layout.get(group_name)
+        direct_out: np.ndarray | None = None
+        if concat_layout is not None:
+            total_width, out_dtype, term_slices = concat_layout
+            num_rows = len(env_ids) if row_scoped and env_ids is not None else self.num_envs
+            direct_out = np.empty((num_rows, total_width), dtype=out_dtype)
+        else:
+            term_slices = None
+
+        for term_idx, (term_name, term_cfg) in enumerate(obs_terms):
             share_key = share_map.get(term_name)
             if share_key is not None and share_key in share_cache:
                 obs = share_cache[share_key]
@@ -459,8 +490,12 @@ class ObservationManager(ManagerBase):
                 obs = term_cfg.noise.apply(obs, rng=self._env.rng)
                 fresh = True
             elif isinstance(term_cfg.noise, noise_cfg.NoiseModelCfg):
-                # NoiseModel.__call__ likewise returns a new array.
-                obs = self._group_obs_class_instances[group_name][term_name](obs)
+                # NoiseModel.__call__ / apply_rows likewise returns a new array.
+                mod = self._group_obs_class_instances[group_name][term_name]
+                if row_scoped and env_ids is not None:
+                    obs = mod.apply_rows(obs, env_ids)
+                else:
+                    obs = mod(obs)
                 fresh = True
             sanitizes_per_term = group_cfg.nan_check_per_term and group_cfg.nan_policy in (
                 "warn",
@@ -510,29 +545,53 @@ class ObservationManager(ManagerBase):
                 if env_ids is None or not delay_buffer.is_initialized:
                     delay_buffer.append(obs)
                     obs = delay_buffer.compute()
+                elif row_scoped:
+                    delay_buffer.backfill_rows(obs, env_ids)
+                    obs = delay_buffer.peek_rows(env_ids)
                 else:
                     delay_buffer.backfill(obs, env_ids)
                     obs = delay_buffer.peek()
+
+            if direct_out is not None and term_slices is not None:
+                if obs.dtype != direct_out.dtype:
+                    # Fallback cleanly if a term's runtime dtype differs from
+                    # its initialization dtype (e.g., mixed-dtype unit tests).
+                    prev_names = group_term_names[:term_idx]
+                    for prev_idx, prev_name in enumerate(prev_names):
+                        p_off, p_wid, _ = term_slices[prev_idx]
+                        group_obs[prev_name] = direct_out[:, p_off : p_off + p_wid]
+                    direct_out = None
+
             if term_cfg.history_length > 0:
                 circular_buffer = self._group_obs_term_history_buffer[group_name][term_name]
                 if env_ids is None or not circular_buffer.is_initialized:
                     if update_history or not circular_buffer.is_initialized:
                         circular_buffer.append(obs)
+                elif row_scoped:
+                    circular_buffer.backfill_rows(obs, env_ids)
                 else:
                     circular_buffer.backfill(obs, env_ids)
 
-                history = circular_buffer.buffer
-                if term_cfg.history_lags is not None:
-                    # CircularBuffer exposes oldest first; explicit lags expose
-                    # the configured order, e.g. [current, lag 1, lag 4].
-                    indices = term_cfg.history_length - 1 - np.asarray(term_cfg.history_lags)
-                    history = history[:, indices]
-                if term_cfg.flatten_history_dim:
-                    group_obs[term_name] = history.reshape(self._env.num_envs, -1)
+                lags = self._group_obs_term_lags[group_name].get(term_name)
+                read_ids = env_ids if row_scoped else None
+                if direct_out is not None and term_slices is not None:
+                    offset, width, history_count = term_slices[term_idx]
+                    dest_view = direct_out[:, offset : offset + width].reshape(
+                        direct_out.shape[0], history_count, *obs.shape[1:]
+                    )
+                    circular_buffer.read_history(lags=lags, batch_ids=read_ids, out=dest_view)
                 else:
-                    group_obs[term_name] = history
+                    history = circular_buffer.read_history(lags=lags, batch_ids=read_ids)
+                    if term_cfg.flatten_history_dim:
+                        group_obs[term_name] = history.reshape(history.shape[0], -1)
+                    else:
+                        group_obs[term_name] = history
             else:
-                group_obs[term_name] = obs
+                if direct_out is not None and term_slices is not None:
+                    offset, width, _ = term_slices[term_idx]
+                    direct_out[:, offset : offset + width] = obs
+                else:
+                    group_obs[term_name] = obs
 
         # Final NaN check for non-per-term checking.
         if not group_cfg.nan_check_per_term and group_cfg.nan_policy != "disabled":
@@ -549,9 +608,12 @@ class ObservationManager(ManagerBase):
                     )
 
         if self._group_obs_concatenate[group_name]:
-            result = np.concatenate(
-                list(group_obs.values()), axis=self._group_obs_concatenate_dim[group_name]
-            )
+            if direct_out is not None:
+                result = direct_out
+            else:
+                result = np.concatenate(
+                    list(group_obs.values()), axis=self._group_obs_concatenate_dim[group_name]
+                )
             if defer_error_nan_check:
                 finite = np.isfinite(result)
                 if not finite.all():
@@ -611,8 +673,11 @@ class ObservationManager(ManagerBase):
         self._group_obs_class_instances: dict[str, dict[str, noise_model.NoiseModel]] = {}
         self._group_obs_term_delay_buffer: dict[str, dict[str, DelayBuffer]] = dict()
         self._group_obs_term_history_buffer: dict[str, dict[str, CircularBuffer]] = dict()
-        # Whether any term in the group uses delay/history buffers. Groups
-        # without temporal terms can be row-scoped on the reset path.
+        self._group_obs_term_lags: dict[str, dict[str, np.ndarray]] = dict()
+        self._group_obs_2d_concat_layout: dict[
+            str, tuple[int, np.dtype, list[tuple[int, int, int]]]
+        ] = dict()
+        # Whether any term in the group uses delay/history buffers.
         self._group_obs_temporal: dict[str, bool] = dict()
 
         for group_name, group_cfg in self.cfg.items():
@@ -642,6 +707,10 @@ class ObservationManager(ManagerBase):
             self._group_obs_class_instances[group_name] = {}
             group_entry_delay_buffer: dict[str, DelayBuffer] = dict()
             group_entry_history_buffer: dict[str, CircularBuffer] = dict()
+            group_entry_lags: dict[str, np.ndarray] = dict()
+            group_initial_dtypes: list[np.dtype] = []
+            group_raw_2d_ok = True
+            group_term_history_counts: list[int] = []
 
             self._group_obs_concatenate[group_name] = group_cfg.concatenate_terms
             self._group_obs_concatenate_dim[group_name] = (
@@ -721,6 +790,9 @@ class ObservationManager(ManagerBase):
                         f"num_envs={self.num_envs}."
                     )
                 obs_dims = tuple(initial_obs.shape)
+                group_initial_dtypes.append(initial_obs.dtype)
+                if initial_obs.ndim != 2:
+                    group_raw_2d_ok = False
 
                 if term_cfg.scale is not None:
                     term_cfg.scale = np.asarray(term_cfg.scale, dtype=np.float32).copy()
@@ -755,25 +827,58 @@ class ObservationManager(ManagerBase):
                         max_len=term_cfg.history_length,
                         batch_size=self._env.num_envs,
                     )
+                    if term_cfg.history_lags is not None:
+                        group_entry_lags[term_name] = np.asarray(
+                            term_cfg.history_lags, dtype=np.int64
+                        )
                     old_dims = list(obs_dims)
                     history_count = (
                         len(term_cfg.history_lags)
                         if term_cfg.history_lags is not None
                         else term_cfg.history_length
                     )
+                    group_term_history_counts.append(history_count)
                     old_dims.insert(1, history_count)
                     obs_dims = tuple(old_dims)
                     if term_cfg.flatten_history_dim:
                         obs_dims = (obs_dims[0], int(np.prod(obs_dims[1:])))
+                    else:
+                        group_raw_2d_ok = False
+                else:
+                    group_term_history_counts.append(1)
 
                 self._group_obs_term_dim[group_name].append(obs_dims[1:])
 
             self._group_obs_term_delay_buffer[group_name] = group_entry_delay_buffer
             self._group_obs_term_history_buffer[group_name] = group_entry_history_buffer
+            self._group_obs_term_lags[group_name] = group_entry_lags
             self._group_obs_temporal[group_name] = any(
                 term_cfg.delay_max_lag > 0 or term_cfg.history_length > 0
                 for term_cfg in self._group_obs_term_cfgs[group_name]
             )
+            if (
+                self._group_obs_concatenate[group_name]
+                and self._group_obs_concatenate_dim[group_name] in (-1, 1)
+                and group_raw_2d_ok
+                and group_initial_dtypes
+                and len(set(group_initial_dtypes)) == 1
+                and all(len(d) == 1 for d in self._group_obs_term_dim[group_name])
+            ):
+                slices: list[tuple[int, int, int]] = []
+                offset = 0
+                for term_dim, hist_count in zip(
+                    self._group_obs_term_dim[group_name],
+                    group_term_history_counts,
+                    strict=True,
+                ):
+                    width = int(term_dim[0])
+                    slices.append((offset, width, hist_count))
+                    offset += width
+                self._group_obs_2d_concat_layout[group_name] = (
+                    offset,
+                    group_initial_dtypes[0],
+                    slices,
+                )
 
         # Cross-group sharing of identical term computations (issue #1351):
         # within one compute() call, terms with the same func and params yield

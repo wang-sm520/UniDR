@@ -113,13 +113,36 @@ def base_ang_vel(
     return asset.data.root_link_ang_vel_b
 
 
+def _quat_apply_inverse_2d(q: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Rotate (N, 3) vectors by inverse of (N, 4) wxyz quaternions into one output."""
+    w = q[:, 0]
+    x = -q[:, 1]
+    y = -q[:, 2]
+    z = -q[:, 3]
+    vx = v[:, 0]
+    vy = v[:, 1]
+    vz = v[:, 2]
+    tx = 2.0 * (y * vz - z * vy)
+    ty = 2.0 * (z * vx - x * vz)
+    tz = 2.0 * (x * vy - y * vx)
+    out = np.empty((q.shape[0], 3), dtype=np.result_type(q.dtype, v.dtype))
+    out[:, 0] = vx + w * tx + (y * tz - z * ty)
+    out[:, 1] = vy + w * ty + (z * tx - x * tz)
+    out[:, 2] = vz + w * tz + (x * ty - y * tx)
+    return out
+
+
 def projected_gravity(
     env: ManagerBasedRlEnv,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> np.ndarray:
     asset = cast("Entity", env.scene[asset_cfg.name])
     if asset_cfg.body_names is not None:
-        body_quat_w = asset.data.body_link_quat_w[:, asset_cfg.body_ids, :]
+        body_ids = asset_cfg.body_ids
+        if isinstance(body_ids, (list, tuple, np.ndarray)) and len(body_ids) == 1:
+            q = asset.data.body_link_quat_w[:, int(body_ids[0]), :]
+            return _quat_apply_inverse_2d(q, asset.data.gravity_vec_w)
+        body_quat_w = asset.data.body_link_quat_w[:, body_ids, :]
         if body_quat_w.shape != (env.num_envs, 1, 4):
             raise ValueError(
                 f"projected_gravity requires exactly one body; received state shape {body_quat_w.shape}"

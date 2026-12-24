@@ -201,6 +201,53 @@ class CircularBuffer:
         self._buffer[:, batch_ids] = np.expand_dims(data[batch_ids], axis=0)
         self._num_pushes[batch_ids] = 1
 
+    def backfill_rows(self, row_data: np.ndarray, batch_ids: np.ndarray) -> None:
+        """Fill only the given rows' entire history from a row-scoped frame."""
+        if self._buffer is None:
+            raise RuntimeError("Buffer not initialized. Call append() first.")
+        rows = np.asarray(row_data)
+        if rows.shape[0] != len(batch_ids):
+            raise ValueError(
+                f"Expected {len(batch_ids)} rows for backfill_rows, got {rows.shape[0]}"
+            )
+        self._buffer[:, batch_ids] = np.expand_dims(rows, axis=0)
+        self._num_pushes[batch_ids] = 1
+
+    def read_history(
+        self,
+        *,
+        lags: Sequence[int] | np.ndarray | None = None,
+        batch_ids: np.ndarray | None = None,
+        out: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """Read chronological or explicit-lag history without copying unused slots.
+
+        Returns an array of shape ``(num_rows, num_slots, *item_shape)``. When
+        ``out`` is supplied with that shape, slots are copied directly into it.
+        """
+        if self._buffer is None:
+            raise RuntimeError("Buffer not initialized. Call append() first.")
+        if lags is None:
+            start = (self._pointer + 1) % self._max_len
+            slot_indices = (np.arange(self._max_len, dtype=np.int64) + start) % self._max_len
+        else:
+            slot_indices = (self._pointer - np.asarray(lags, dtype=np.int64)) % self._max_len
+        num_slots = int(slot_indices.size)
+        num_rows = self._batch_size if batch_ids is None else len(batch_ids)
+        item_shape = self._buffer.shape[2:]
+        result = (
+            np.empty((num_rows, num_slots, *item_shape), dtype=self._buffer.dtype)
+            if out is None
+            else out
+        )
+        if batch_ids is None:
+            for i, slot in enumerate(slot_indices.tolist()):
+                result[:, i] = self._buffer[slot]
+        else:
+            for i, slot in enumerate(slot_indices.tolist()):
+                result[:, i] = self._buffer[slot, batch_ids]
+        return result
+
     def append(self, data: np.ndarray) -> None:
         """Append a new frame for all batch elements.
 
