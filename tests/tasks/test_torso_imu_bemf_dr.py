@@ -318,6 +318,9 @@ def test_hydra_configs_compose_and_validate_sources(task_name, is_unidr, has_bem
     "task_name,is_unidr,has_nltau",
     [
         ("g1_flip_tracking/isaacsim_mimic_torso_v2_pad2s4s_adp_x2", False, False),
+        ("g1_flip_tracking/isaacgym_mimic_torso_v2_pad2s4s_adp_x2", False, False),
+        ("g1_flip_tracking/genesis_mimic_torso_v2_pad2s4s_adp_x2", False, False),
+        ("g1_flip_tracking/motrix_mimic_torso_v2_pad2s4s_adp_x2", False, False),
         ("g1_flip_tracking/unidr_single_gpu_mimic_torso_v2_pad2s4s_adp_x2", True, False),
         ("g1_flip_tracking/unidr_four_gpu_mimic_torso_v2_pad2s4s_adp_x2", True, False),
         ("g1_flip_tracking/isaacsim_mimic_torso_v2_pad2s4s_adp_nltau_x2", False, True),
